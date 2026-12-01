@@ -1,13 +1,13 @@
 # Orientation for a new Claude session
 
-You're joining a fork of **Voidulator**, a WebGL2 laser-room visualizer. This file is a fast on-ramp — read `CLAUDE.md` when you need the deep reference, but you don't need all of it to get oriented.
+You're joining a fork of **Voidulator**, a WebGL2 laser-room visualizer. This file is a fast on-ramp — read `CLAUDE.md` (and the topic files in `docs/claude/` it points to) when you need the deep reference, but you don't need all of it to get oriented.
 
 ## The big picture
 
-- **Everything lives in one file, `index.html`** (~6,600+ lines: HTML, CSS, and JS all inline). This is deliberate, not neglect — the deployed app is meant to be droppable into any static host or opened straight from disk, with zero build step and zero external script dependencies. `CLAUDE.md`'s opening section ("Architecture: intentional single-file design") explains the reasoning in full.
+- **Everything lives in one file, `index.html`** (~16,300 lines: HTML, CSS, and JS all inline). This is deliberate, not neglect — the deployed app is meant to be droppable into any static host or opened straight from disk, with zero build step and zero external script dependencies. `CLAUDE.md`'s opening section ("Architecture: intentional single-file design") explains the reasoning in full.
 - **This is someone's fork for open-ended experimentation.** Whoever you're working with may want to restructure the whole thing — split it into modules, add a build step, rearrange it around conventions from a different background (game dev, for instance). That's fine and expected *in a fork*. The single-file constraint applies to the original deployed project, not to what happens here — don't assume you need to preserve it unless your human tells you they want to keep merge compatibility with upstream.
 - **The state model**: one plain object `S` holds everything — every slider, toggle, and mode reads from and writes to it. `CLAUDE.md`'s "State object: `S`" section maps out the major sub-trees (`S.beams`, `S.trails`, `S.particles`, `S.rings`, `S.field`, `S.generative`, etc.) if you need to find where something lives.
-- **Emission modes are mutually exclusive families**: Beams (+ optionally Rings), Wave Field, Particles, and Generative each "take over the room" — only one renders at a time, gated by an `enabled` flag on its own `S` sub-object. If you're adding a new visual mode, search `CLAUDE.md` for "exclusive mode" — there's a whole checklist of places a new mode needs wiring (mode picker, visibility rules, scene serialization, factory reset, etc.) written after several rounds of finding gaps the hard way.
+- **Emission modes are mutually exclusive families**: Beams (+ optionally Rings), Wave Field, Particles, and Generative each "take over the room" — only one renders at a time, gated by an `enabled` flag on its own `S` sub-object. If you're adding a new visual mode, read the wiring checklist at the end of `docs/claude/particles.md` — there's a whole checklist of places a new mode needs wiring (mode picker, visibility rules, scene serialization, factory reset, etc.) written after several rounds of finding gaps the hard way.
 
 ## Before you build something from scratch, check if it already exists
 
@@ -27,4 +27,4 @@ If you touch the UI, run `ui-gates.mjs` before considering the work done — it'
 
 ## Verify empirically, not by reading the code and assuming
 
-This project's own history (documented at length in `CLAUDE.md`) has repeatedly bitten a confident-sounding explanation that turned out to be wrong on inspection — a rendering bug attributed to the wrong cause twice before the real one was found, a test harness that silently passed when it should have failed, that kind of thing. If you're fixing or verifying something non-trivial, prefer scripting a real check (Playwright, a direct function call via the `window.Voidulator` debug handle) over reasoning from the source alone.
+This project's own history (documented at length in `docs/claude/`) has repeatedly bitten a confident-sounding explanation that turned out to be wrong on inspection — a rendering bug attributed to the wrong cause twice before the real one was found, a test harness that silently passed when it should have failed, that kind of thing. If you're fixing or verifying something non-trivial, prefer scripting a real check (Playwright, a direct function call via the `window.Voidulator` debug handle) over reasoning from the source alone.

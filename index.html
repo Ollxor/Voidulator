@@ -3529,7 +3529,7 @@
   // Supabase table for everyone using the app, no login -- the anon key below
   // is Supabase's public key, meant to be exposed client-side; access control
   // is via the table's RLS policies (public read/write/delete), not secrecy.
-  // See CLAUDE.md's "Shared scene gallery" section before touching this.
+  // See docs/claude/panel-ui.md, "Shared scene gallery", before touching this.
   const SUPABASE_URL = 'https://znalxfujhihrkwcutqsc.supabase.co';
   const SUPABASE_ANON_KEY = 'sb_publishable_X6sHHR60diQKwz52CVOQ6Q_eI-q96lP';
 
@@ -8949,7 +8949,7 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
   // into sceneFBO, bloom, composite) rather than trying to route particle
   // geometry through the beam vertBuf + its trails ping-pong pipeline — see
   // the particleWallHit() comment above for why the collision code is
-  // independent, and CLAUDE.md for why the trail treatment here is a
+  // independent, and docs/claude/particles.md for why the trail treatment here is a
   // deliberately simpler, particle-only one (Enabled + Length only, not the
   // full beam Trails feature set).
   let particleColorLUT = null, particleColorLUTKey = '';
@@ -15362,7 +15362,7 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
      and below this, which enumerate the same set). Deliberately excludes:
      Beat Detection, Audio Reactive, Modulation Matrix, MIDI — these live in
      a wholly separate "rig config" persistence layer (see FACTORY's own
-     audio/beat/lfo/bpm bundle and CLAUDE.md's "Rig config must load before
+     audio/beat/lfo/bpm bundle and docs/claude/audio-video.md's "Rig config must load before
      any preset" note), not in captureScene()'s scene shape, so they'd need
      their own capture/apply pair rather than fitting this one. Also
      excludes Room, Colors, Beam Material and Per-beam Rotation — each of
