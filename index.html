@@ -4775,7 +4775,85 @@
     return { w, start };
   }
 
+  /* ---- Untrusted-scene guard -------------------------------------------
+     Scenes reach the loaders from places other people control: the shared
+     Supabase gallery (anyone can insert a row), ?scene=/?state= links and
+     imported JSON files. The loaders copy values straight into S, so one
+     row with maxBounces: 1e7 or particles.maxCount: 1e8 would freeze every
+     visitor who opens the gallery, and a missing array (emittersNorm,
+     beamPalette) throws mid-load. sanitizeScene() returns a clamped copy;
+     it is called at the top of applySceneInstant(), startTransition() and
+     applyPreset(), the only three sinks, so no entry point can skip it.
+     Limits are the panel's own control ranges. A value that isn't a finite
+     number falls back to the default; a missing one is left missing so
+     the loader's own `?? default` still applies. */
+  const SCENE_NUM_LIMITS = [
+    // [path, min, max, fallback, integer?]
+    ['maxBounces', 1, 375, 8, true], ['beamCount', 0, 24, 1, true], ['sides', 3, 16, 5, true],
+    ['beamWidth', 0.5, 8, 2], ['reflectSlider', 0, 1, 0.8], ['speedMax', 0, 1440, 5],
+    ['trails.length', 1, 180, 20, true], ['trails.substeps', 1, 4, 1, true], ['trails.driftSides', 2, 12, 6, true],
+    ['kaleido.segments', 2, 16, 6, true], ['overlap.minCount', 2, 16, 2, true],
+    ['bloom.strength', 0, 3, 0.85], ['phosphor.width', 2, 40, 12],
+    ['field.substeps', 1, 8, 2, true], ['field.res', 192, 448, 320, true],
+    ['particles.maxCount', 20, 3000, 600, true], ['particles.burstCount', 1, 500, 60, true],
+    ['particles.spawnRate', 0, 200, 0], ['particles.groups', 1, 8, 3, true],
+    ['particles.activeGroup', 0, 7, 0, true], ['particles.size', 0.5, 24, 6],
+  ];
+  // [path, max length, fallback when not an array (undefined = leave missing)]
+  const SCENE_ARRAY_LIMITS = [
+    ['emittersNorm', 4, [{ nx: 0.5, ny: 0.5 }]], ['beamPalette', 24, []], ['emitterPalettes', 4, undefined],
+    ['perBeamSpeed', 24, []], ['perBeamPhase', 24, undefined],
+    ['perBeamOpacity', 24, undefined], ['perBeamAbsorb', 24, undefined], ['perBeamHueDrift', 24, undefined],
+    ['rings.emittersNorm', 6, undefined], ['field.emittersNorm', 6, undefined], ['particles.emittersNorm', 6, undefined],
+    ['particles.palette', 8, undefined], ['segments.items', MAXSEG, undefined], ['modRoutes', 64, undefined],
+  ];
+  const SCENE_POLYGON_TYPES = ['circle', 'regular', 'random', 'blob', 'ellipse', 'parabolic', 'vesica'];
+  function sanitizeScene(scene) {
+    if (!scene || typeof scene !== 'object') scene = {};
+    let out;
+    try { out = JSON.parse(JSON.stringify(scene)); } catch (e) { out = {}; }
+    const parentOf = (path) => {
+      const keys = path.split('.'), last = keys.pop();
+      let o = out;
+      for (const k of keys) { if (!o[k] || typeof o[k] !== 'object') return null; o = o[k]; }
+      return [o, last];
+    };
+    for (const [path, min, max, fb, isInt] of SCENE_NUM_LIMITS) {
+      const p = parentOf(path); if (!p) continue;
+      const [o, k] = p;
+      if (o[k] === undefined || o[k] === null) continue;
+      let v = Number(o[k]);
+      if (!isFinite(v)) v = fb;
+      v = clamp(v, min, max);
+      o[k] = isInt ? Math.round(v) : v;
+    }
+    for (const [path, maxLen, fb] of SCENE_ARRAY_LIMITS) {
+      const p = parentOf(path); if (!p) continue;
+      const [o, k] = p;
+      if (!Array.isArray(o[k]) || (fb?.length && !o[k].length)) {
+        if (fb === undefined) delete o[k]; else o[k] = JSON.parse(JSON.stringify(fb));
+        continue;
+      }
+      if (o[k].length > maxLen) o[k].length = maxLen;
+    }
+    if (Array.isArray(out.emitterPalettes)) {
+      out.emitterPalettes = out.emitterPalettes.map(pal => Array.isArray(pal) ? pal.slice(0, 24) : []);
+    }
+    // Emitter positions feed straight into geometry; a non-number would NaN the whole room
+    for (const arr of [out.emittersNorm, out.rings?.emittersNorm, out.field?.emittersNorm, out.particles?.emittersNorm]) {
+      if (!Array.isArray(arr)) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const e = arr[i] && typeof arr[i] === 'object' ? arr[i] : {};
+        const nx = Number(e.nx), ny = Number(e.ny);
+        arr[i] = { ...e, nx: isFinite(nx) ? clamp(nx, -1, 2) : 0.5, ny: isFinite(ny) ? clamp(ny, -1, 2) : 0.5 };
+      }
+    }
+    if (out.polygonType !== undefined && !SCENE_POLYGON_TYPES.includes(out.polygonType)) out.polygonType = 'circle';
+    return out;
+  }
+
   function applySceneInstant(scene) {
+    scene = sanitizeScene(scene); // untrusted input -- see sanitizeScene()
     // Instant properties (no lerp)
     S.polygonType = scene.polygonType;
     S.sides = scene.sides;
@@ -5433,6 +5511,7 @@
   }
 
   function startTransition(targetScene) {
+    targetScene = sanitizeScene(targetScene); // kept as S.transition.to and read every frame
     if (S.transitionDuration <= 0) {
       applySceneInstant(targetScene);
       return;
@@ -10554,6 +10633,7 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
   }
 
   function applyPreset(P) {
+    P = sanitizeScene(P); // untrusted input (?state= links, imported files) -- see sanitizeScene()
     Object.assign(S, {
       polygonType: P.polygonType || 'circle', sides: P.sides || 5, wallBend: P.wallBend ?? 0, eccentricity: P.eccentricity ?? 0.6, beamWidth: P.beamWidth || 2,
       beamAlpha: P.beamAlpha ?? 1, beamAbsorb: P.beamAbsorb ?? 0, beamHueDrift: P.beamHueDrift ?? 0,
@@ -16326,6 +16406,7 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
       get liveParticles() { return liveParticles; },
       // Segments / persistence surface for headless tests
       currentPreset, applyPreset, readSegments, syncSegmentsUI, captureScene, startTransition,
+      sanitizeScene, applySceneInstant,
       // Manually advance one frame — testing/headless use (rAF doesn't fire
       // in hidden tabs, but WebGL still renders when driven directly)
       step: (t) => loopBody(t !== undefined ? t : performance.now())

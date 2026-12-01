@@ -89,7 +89,24 @@ const result = await page.evaluate(() => {
     shapeLit[s] = countLit();
   }
 
-  return { litPlain, litKitchen, litRings, litField, shapeLit, glError: ctx.getError(), canvas: gl.width + 'x' + gl.height };
+  // Hostile scene: shared-gallery rows and links are untrusted, so every
+  // loader must clamp them (sanitizeScene). Without it this freezes or throws.
+  const hostile = () => ({ ...V.captureScene(), maxBounces: 1e9, beamCount: 1e6, emittersNorm: 'x',
+    beamPalette: null, perBeamSpeed: undefined, sides: -4, polygonType: 'evil',
+    particles: { enabled: false, maxCount: 1e9, burstCount: 1e9, emittersNorm: [{ nx: 'a' }] },
+    field: { res: 1e6, substeps: 1e6 }, trails: { length: 1e9, substeps: 99 }, kaleido: { segments: 1e9 } });
+  const caps = () => ({ maxBounces: V.S.maxBounces, beamCount: V.S.beamCount, pmax: V.S.particles.maxCount,
+    res: V.S.field.res, trails: V.S.trails.length, kseg: V.S.kaleido.segments });
+  V.applySceneInstant(hostile()); drive(5);
+  const hostileInstant = caps();
+  V.applyPreset(hostile()); drive(5);
+  const hostilePreset = caps();
+  V.S.transitionDuration = 0.1; V.startTransition(hostile()); drive(12);
+  const hostileTransition = caps();
+  const litHostile = countLit();
+
+  return { litPlain, litKitchen, litRings, litField, shapeLit, hostileInstant, hostilePreset, hostileTransition, litHostile,
+    glError: ctx.getError(), canvas: gl.width + 'x' + gl.height };
 });
 
 await browser.close();
@@ -115,6 +132,17 @@ if (result.litRings < 50) {
 const blackShapes = Object.entries(result.shapeLit).filter(([, lit]) => lit < 50);
 if (blackShapes.length) {
   console.error('FAIL: black canvas for shapes: ' + blackShapes.map(([s]) => s).join(', '));
+  process.exit(1);
+}
+for (const k of ['hostileInstant', 'hostilePreset', 'hostileTransition']) {
+  const c = result[k];
+  if (!(c.maxBounces <= 375 && c.beamCount <= 24 && c.pmax <= 3000 && c.res <= 448 && c.trails <= 180 && c.kseg <= 16)) {
+    console.error(`FAIL: ${k} not clamped: ` + JSON.stringify(c));
+    process.exit(1);
+  }
+}
+if (result.litHostile < 50) {
+  console.error('FAIL: black canvas after loading a hostile scene — lit=' + result.litHostile);
   process.exit(1);
 }
 console.log('PASS');
