@@ -4775,6 +4775,95 @@
     return { w, start };
   }
 
+  /* ---- Scene field table -------------------------------------------------
+     One row per plain scene field: [path, default, blend, min, max, integer].
+     Every scene sink reads it, so a field is described in exactly one place:
+       - loadSceneData() sets S.<path> = scene.<path> ?? default. A missing
+         field or a whole missing block resets to the default; it never
+         keeps the live value (the v1.49/v1.53 bug class).
+       - lerpScene() blends it during a transition:
+           'lerp' | 'int' (rounded) | 'angle' (shortest way round) |
+           'mid' (switches at t = 0.5) | 'vec' (element-wise array lerp)
+         'start' fields are set when the transition starts (shape, schemes),
+         'end' fields only when it finishes (cost-driving or not yet blended).
+       - sanitizeScene() clamps rows that carry min/max (untrusted input).
+     Array defaults ('vec' and spawnSpeed) are copied, never shared.
+     Fields with their own logic (emitters, palettes, per-beam arrays,
+     segments, rings, the trails wallMode migration, runtime phases) are
+     handled by name in loadSceneData() and lerpScene().
+     ADDING A SCENE FIELD: add a row here and to captureScene()/currentPreset().
+     If it sets a loop count, an allocation or a texture size, give it a
+     min/max taken from its panel control, and blend 'end'. */
+  const SCENE_FIELDS = [
+    // Room
+    ['polygonType', 'circle', 'start'], ['sides', 5, 'start', 3, 16, true],
+    ['wallBend', 0, 'lerp'], ['eccentricity', 0.6, 'end'],
+    // Optics
+    ['reflectSlider', 0.8, 'lerp', 0, 1], ['maxBounces', 8, 'end', 1, 375, true],
+    ['beamCount', 1, 'end', 0, 24, true], ['beamWidth', 2, 'lerp', 0.5, 8],
+    ['beamAlpha', 1, 'lerp'], ['beamAbsorb', 0, 'lerp'], ['beamHueDrift', 0, 'lerp'],
+    ['spreadDeg', 0, 'lerp'], ['angleDeg', 0, 'angle'], ['rotationSpeed', 0, 'lerp'],
+    ['speedMax', 5, 'start', 0, 1440], ['speedMultiplier', 0.01, 'lerp'],
+    ['beamScheme', 'grayscale', 'start'], ['speedPattern', 'prime', 'start'], ['patternBase', 1, 'lerp'],
+    // Emitter cluster
+    ['emitterGeo', true, 'end'], ['emitterRot', 0, 'end'], ['emitterSpin', 0, 'end'], ['emitterRadiusN', 0.32, 'end'],
+    ['blendMode', 'normal', 'mid'], ['showBeams', true, 'mid'],
+    // Trails (wallMode is migrated by readTrailWallMode)
+    ['trails.enabled', false, 'mid'], ['trails.length', 20, 'int', 1, 180, true],
+    ['trails.opacity', 1, 'lerp'], ['trails.hueShift', 0, 'lerp'], ['trails.satShift', 0, 'lerp'],
+    ['trails.style', 'full', 'mid'], ['trails.substeps', 1, 'int', 1, 4, true],
+    ['trails.filter', 'smooth', 'mid'], ['trails.cutoff', 0.015, 'lerp'],
+    ['trails.fbZoom', 0, 'lerp'], ['trails.fbSpin', 0, 'lerp'], ['trails.fbDriftX', 0, 'lerp'], ['trails.fbDriftY', 0, 'lerp'],
+    ['trails.beatEcho', 0, 'lerp'], ['trails.driftMode', 'off', 'mid'], ['trails.driftRate', 0.15, 'lerp'],
+    ['trails.driftAmount', 0.006, 'lerp'], ['trails.driftSides', 6, 'int', 2, 12, true],
+    // Glow, kaleidoscope, generative
+    ['bloom.enabled', true, 'mid'], ['bloom.strength', 0.85, 'lerp', 0, 3], ['bloom.threshold', 0.3, 'lerp'],
+    ['kaleido.enabled', false, 'mid'], ['kaleido.segments', 6, 'int', 2, 16, true],
+    ['kaleido.rot', 0, 'angle'], ['kaleido.spin', 0, 'lerp'], ['kaleido.mirror', true, 'mid'],
+    ['generative.enabled', false, 'mid'], ['generative.style', 'aurora', 'mid'],
+    ['generative.speed', 1, 'lerp'], ['generative.scale', 1, 'lerp'], ['generative.hue', 0, 'lerp'],
+    // Beam glow
+    ['beamEdge.width', 0.6, 'lerp'], ['beamEdge.intensity', 0, 'lerp'], ['beamEdge.shape', 'soft', 'mid'],
+    ['beamEdge.tintOn', false, 'mid'], ['beamEdge.tint', [1, 0.6, 0.2], 'vec'], ['beamEdge.tintAmount', 0.6, 'lerp'],
+    ['beamCore.width', 0.25, 'lerp'], ['beamCore.intensity', 0, 'lerp'],
+    // Phosphor walls
+    ['phosphor.enabled', false, 'end'], ['phosphor.persistence', 2.5, 'end'],
+    ['phosphor.intensity', 1, 'end'], ['phosphor.width', 12, 'end', 2, 40],
+    // Beam shapes (widthWave), centre motion, overlap
+    ['widthWave.enabled', false, 'mid'], ['widthWave.shape', 'circle', 'mid'], ['widthWave.freq', 0.5, 'lerp'],
+    ['widthWave.speed', 0, 'lerp'], ['widthWave.duty', 0.5, 'lerp'], ['widthWave.rotation', 0, 'lerp'],
+    ['motion.mode', 'off', 'end'], ['motion.speed', 0.15, 'end'], ['motion.range', 0.2, 'end'],
+    ['motion.ratio', 1.5, 'end'], ['motion.phaseOffset', 90, 'end'],
+    ['overlap.enabled', false, 'mid'], ['overlap.minCount', 2, 'mid', 2, 16, true],
+    // Wave field (enabled switches at the midpoint in lerpScene, with clearField)
+    ['field.enabled', false, 'end'], ['field.speed', 0.45, 'end'], ['field.damping', 0.02, 'end'],
+    ['field.freq', 0.6, 'end'], ['field.amp', 0.4, 'end'], ['field.substeps', 2, 'end', 1, 8, true],
+    ['field.res', 320, 'end', 192, 448, true], ['field.gain', 2.5, 'end'], ['field.colorMode', 'spectral', 'end'],
+    ['field.fog', 0, 'end'], ['field.boundary', 'reflect', 'end'], ['field.continuous', true, 'end'],
+    ['field.waveform', 'continuous', 'end'], ['field.pulseRate', 1.2, 'end'], ['field.pulseWidth', 0.16, 'end'],
+    ['field.geometric', true, 'end'], ['field.rot', 0, 'end'], ['field.spin', 0, 'end'],
+    ['field.radialMode', 'off', 'end'], ['field.radialRate', 0.2, 'end'], ['field.radialDepth', 1, 'end'],
+    ['field.radialDuty', 0.5, 'end'],
+    // Particles
+    ['particles.enabled', false, 'end'], ['particles.shape', 'circle', 'end'], ['particles.size', 6, 'end', 0.5, 24],
+    ['particles.maxCount', 600, 'end', 20, 3000, true], ['particles.gravityMode', 'down', 'end'],
+    ['particles.gravityStrength', 500, 'end'], ['particles.bounciness', 0.8, 'end'], ['particles.friction', 0.15, 'end'],
+    ['particles.spawnRate', 0, 'end', 0, 200], ['particles.spawnSpeed', [60, 160], 'end'],
+    ['particles.spawnSpread', 3, 'end'], ['particles.spawnAngle', 0, 'end'], ['particles.spawnCone', 360, 'end'],
+    ['particles.burstCount', 60, 'end', 1, 500, true], ['particles.groups', 3, 'end', 1, 8, true],
+    ['particles.activeGroup', 0, 'end', 0, 7, true], ['particles.scheme', 'rainbow', 'end'],
+  ].map(([path, def, blend, min, max, int]) => {
+    const dot = path.indexOf('.');
+    return { path, grp: dot < 0 ? null : path.slice(0, dot), key: path.slice(dot + 1), def, blend, min, max, int };
+  });
+  const SCENE_FIELD = Object.fromEntries(SCENE_FIELDS.map(f => [f.path, f]));
+  function sceneFieldValue(scene, f) {
+    const v = f.grp ? scene[f.grp]?.[f.key] : scene[f.key];
+    if (Array.isArray(f.def)) return Array.isArray(v) ? [...v] : [...f.def];
+    return v ?? f.def;
+  }
+  function setSceneField(f, v) { (f.grp ? S[f.grp] : S)[f.key] = v; }
+
   /* ---- Untrusted-scene guard -------------------------------------------
      Scenes reach the loaders from places other people control: the shared
      Supabase gallery (anyone can insert a row), ?scene=/?state= links and
@@ -4784,21 +4873,10 @@
      beamPalette) throws mid-load. sanitizeScene() returns a clamped copy;
      it is called at the top of applySceneInstant(), startTransition() and
      applyPreset(), the only three sinks, so no entry point can skip it.
-     Limits are the panel's own control ranges. A value that isn't a finite
-     number falls back to the default; a missing one is left missing so
-     the loader's own `?? default` still applies. */
-  const SCENE_NUM_LIMITS = [
-    // [path, min, max, fallback, integer?]
-    ['maxBounces', 1, 375, 8, true], ['beamCount', 0, 24, 1, true], ['sides', 3, 16, 5, true],
-    ['beamWidth', 0.5, 8, 2], ['reflectSlider', 0, 1, 0.8], ['speedMax', 0, 1440, 5],
-    ['trails.length', 1, 180, 20, true], ['trails.substeps', 1, 4, 1, true], ['trails.driftSides', 2, 12, 6, true],
-    ['kaleido.segments', 2, 16, 6, true], ['overlap.minCount', 2, 16, 2, true],
-    ['bloom.strength', 0, 3, 0.85], ['phosphor.width', 2, 40, 12],
-    ['field.substeps', 1, 8, 2, true], ['field.res', 192, 448, 320, true],
-    ['particles.maxCount', 20, 3000, 600, true], ['particles.burstCount', 1, 500, 60, true],
-    ['particles.spawnRate', 0, 200, 0], ['particles.groups', 1, 8, 3, true],
-    ['particles.activeGroup', 0, 7, 0, true], ['particles.size', 0.5, 24, 6],
-  ];
+     Number limits are the min/max columns of SCENE_FIELDS above (the
+     panel's own control ranges). A value that isn't a finite number falls
+     back to the row's default; a missing one is left missing so the
+     loader's own default still applies. */
   // [path, max length, fallback when not an array (undefined = leave missing)]
   const SCENE_ARRAY_LIMITS = [
     ['emittersNorm', 4, [{ nx: 0.5, ny: 0.5 }]], ['beamPalette', 24, []], ['emitterPalettes', 4, undefined],
@@ -4818,14 +4896,15 @@
       for (const k of keys) { if (!o[k] || typeof o[k] !== 'object') return null; o = o[k]; }
       return [o, last];
     };
-    for (const [path, min, max, fb, isInt] of SCENE_NUM_LIMITS) {
-      const p = parentOf(path); if (!p) continue;
+    for (const f of SCENE_FIELDS) {
+      if (f.min === undefined) continue;
+      const p = parentOf(f.path); if (!p) continue;
       const [o, k] = p;
       if (o[k] === undefined || o[k] === null) continue;
       let v = Number(o[k]);
-      if (!isFinite(v)) v = fb;
-      v = clamp(v, min, max);
-      o[k] = isInt ? Math.round(v) : v;
+      if (!isFinite(v)) v = f.def;
+      v = clamp(v, f.min, f.max);
+      o[k] = f.int ? Math.round(v) : v;
     }
     for (const [path, maxLen, fb] of SCENE_ARRAY_LIMITS) {
       const p = parentOf(path); if (!p) continue;
@@ -4852,106 +4931,34 @@
     return out;
   }
 
-  function applySceneInstant(scene) {
-    scene = sanitizeScene(scene); // untrusted input -- see sanitizeScene()
-    // Instant properties (no lerp)
-    S.polygonType = scene.polygonType;
-    S.sides = scene.sides;
-    S.wallBend = scene.wallBend ?? 0;
-    S.eccentricity = scene.eccentricity ?? 0.6;
-    S.beamCount = scene.beamCount;
-    S.beamScheme = scene.beamScheme;
-    S.speedPattern = scene.speedPattern;
+  /* The one scene loader. applySceneInstant(), applyPreset() and the end of
+     a transition all land here, so a scene, a preset file, a ?state= link
+     and an undo step can no longer load the same data differently (they
+     used to be three ~200-line near-copies that had drifted apart). Takes
+     an already-sanitized scene. */
+  function loadSceneData(scene) {
+    for (const f of SCENE_FIELDS) setSceneField(f, sceneFieldValue(scene, f));
+    S.reflectivity = 1 - Math.pow(1 - S.reflectSlider, 3.2);
     S.segments = readSegments(scene);
-    S.speedMax = scene.speedMax;
-    
-    // Apply all values
-    S.reflectSlider = scene.reflectSlider;
-    S.reflectivity = 1 - Math.pow(1 - scene.reflectSlider, 3.2);
-    S.maxBounces = scene.maxBounces;
-    S.beamWidth = scene.beamWidth;
-    S.beamAlpha = scene.beamAlpha ?? 1;
-    S.beamAbsorb = scene.beamAbsorb ?? 0;
-    S.beamHueDrift = scene.beamHueDrift ?? 0;
+    S.trails.wallMode = readTrailWallMode(scene.trails);
+
+    // Per-beam material trims (missing entries are filled neutral)
     S.perBeamOpacity = Array.isArray(scene.perBeamOpacity) ? [...scene.perBeamOpacity] : [];
     S.perBeamAbsorb = Array.isArray(scene.perBeamAbsorb) ? [...scene.perBeamAbsorb] : [];
     S.perBeamHueDrift = Array.isArray(scene.perBeamHueDrift) ? [...scene.perBeamHueDrift] : [];
     ensurePerBeamMaterial(S.beamCount | 0);
-    S.spreadDeg = scene.spreadDeg;
-    S.angleDeg = scene.angleDeg;
-    S.rotationSpeed = scene.rotationSpeed;
-    S.speedMultiplier = scene.speedMultiplier;
+
+    // Emitters and colours (sanitizeScene guarantees the arrays exist)
     S.emittersNorm = JSON.parse(JSON.stringify(scene.emittersNorm));
     S.emitters = scene.emittersNorm.map(() => ({ x: 0, y: 0 }));
-    S.emitterGeo = scene.emitterGeo ?? true;
-    S.emitterRot = scene.emitterRot ?? 0;
-    S.emitterSpin = scene.emitterSpin ?? 0;
-    S.emitterRadiusN = scene.emitterRadiusN ?? 0.32;
     S.beamPalette = JSON.parse(JSON.stringify(scene.beamPalette));
-    if (scene.emitterPalettes) {
-      S.emitterPalettes = JSON.parse(JSON.stringify(scene.emitterPalettes));
-    } else {
-      // Legacy scenes without per-emitter palettes
-      S.emitterPalettes = [S.beamPalette];
-    }
+    // Legacy scenes without per-emitter palettes share the beam palette
+    S.emitterPalettes = scene.emitterPalettes ? JSON.parse(JSON.stringify(scene.emitterPalettes)) : [S.beamPalette];
     S.perBeamSpeed = [...scene.perBeamSpeed];
     S.perBeamPhase = scene.perBeamPhase ? [...scene.perBeamPhase] : S.perBeamSpeed.map(() => 0);
-    S.patternBase = scene.patternBase;
-    // Every block below used to be `if (scene.X) { ...set fields... }`,
-    // which left S.X completely untouched -- keeping whatever the
-    // PREVIOUSLY loaded scene had -- for any scene saved before that
-    // feature existed (scene.X entirely absent, not just individual fields
-    // missing). That's the exact bug reported: an old scene loaded while
-    // Kaleidoscope was on from a prior scene kept showing kaleidoscoped,
-    // because scene.kaleido didn't exist so nothing ever reset it. Fixed by
-    // dropping the outer guard and using `?.` per field instead, so a
-    // missing scene.X now correctly resets every field to its own default
-    // (already correct once reached; the guard was only ever skipping that).
-    S.trails.enabled = scene.trails?.enabled ?? false;
-    S.trails.length = scene.trails?.length ?? 20;
-    S.trails.opacity = scene.trails?.opacity ?? 1;
-    S.trails.hueShift = scene.trails?.hueShift ?? 0;
-    S.trails.satShift = scene.trails?.satShift ?? 0;
-    S.trails.style = scene.trails?.style ?? 'full';
-    S.trails.substeps = scene.trails?.substeps ?? 1;
-    S.trails.filter = scene.trails?.filter ?? 'smooth';
-    S.trails.cutoff = scene.trails?.cutoff ?? 0.015;
-    S.trails.fbZoom = scene.trails?.fbZoom ?? 0;
-    S.trails.fbSpin = scene.trails?.fbSpin ?? 0;
-    S.trails.fbDriftX = scene.trails?.fbDriftX ?? 0;
-    S.trails.fbDriftY = scene.trails?.fbDriftY ?? 0;
-    S.trails.beatEcho = scene.trails?.beatEcho ?? 0;
-    S.trails.driftMode = scene.trails?.driftMode ?? 'off';
-    S.trails.driftRate = scene.trails?.driftRate ?? 0.15;
-    S.trails.driftAmount = scene.trails?.driftAmount ?? 0.006;
-    S.trails.driftSides = scene.trails?.driftSides ?? 6;
-    S.trails.wallMode = readTrailWallMode(scene.trails);
-    S.bloom.enabled = scene.bloom?.enabled ?? true;
-    S.bloom.strength = scene.bloom?.strength ?? 0.85;
-    S.bloom.threshold = scene.bloom?.threshold ?? 0.3;
-    S.kaleido.enabled = scene.kaleido?.enabled ?? false;
-    S.kaleido.segments = scene.kaleido?.segments ?? 6;
-    S.kaleido.rot = scene.kaleido?.rot ?? 0;
-    S.kaleido.spin = scene.kaleido?.spin ?? 0;
-    S.kaleido.mirror = scene.kaleido?.mirror ?? true;
-    S.generative.enabled = scene.generative?.enabled ?? false;
-    S.generative.style = scene.generative?.style ?? 'aurora';
-    S.generative.speed = scene.generative?.speed ?? 1;
-    S.generative.scale = scene.generative?.scale ?? 1;
-    S.generative.hue = scene.generative?.hue ?? 0;
-    S.beamEdge.width = scene.beamEdge?.width ?? 0.6;
-    S.beamEdge.intensity = scene.beamEdge?.intensity ?? 0;
-    S.beamEdge.shape = scene.beamEdge?.shape ?? 'soft';
-    S.beamEdge.tintOn = scene.beamEdge?.tintOn ?? false;
-    S.beamEdge.tint = Array.isArray(scene.beamEdge?.tint) ? [...scene.beamEdge.tint] : [1, 0.6, 0.2];
-    S.beamEdge.tintAmount = scene.beamEdge?.tintAmount ?? 0.6;
-    S.beamCore.width = scene.beamCore?.width ?? 0.25;
-    S.beamCore.intensity = scene.beamCore?.intensity ?? 0;
-    S.phosphor.enabled = scene.phosphor?.enabled ?? false;
-    S.phosphor.persistence = scene.phosphor?.persistence ?? 2.5;
-    S.phosphor.intensity = scene.phosphor?.intensity ?? 1;
-    S.phosphor.width = scene.phosphor?.width ?? 12;
-    S.showBeams = scene.showBeams ?? true;
+
+    // Rings are cloned whole rather than field by field, so a scene without
+    // them needs the explicit else (same bug class as the table's defaults).
     if (scene.rings) {
       S.rings = JSON.parse(JSON.stringify(scene.rings));
       if (!Array.isArray(S.rings.emittersNorm) || !S.rings.emittersNorm.length) {
@@ -4969,93 +4976,23 @@
       S.rings.rainbow = scene.waveRainbow ?? true;
       S.rings.taper = scene.waveTaper ?? 0;
     } else {
-      // Neither current-format rings nor legacy waves -- same gap as
-      // trails/kaleido/etc above, just structurally different fix since
-      // S.rings is a wholesale JSON clone rather than per-field, not worth
-      // resetting every sub-field the way field.enabled=false alone already
-      // does below (rendering is fully gated on enabled either way).
       S.rings.enabled = false;
     }
-    // v1.53 fix: was `if (scene.field) { S.field = Object.assign({}, S.field, scene.field); ... }`
-    // -- a shallow merge over the CURRENT live S.field, so any key an older
-    // scene didn't have (including everything added after that scene was
-    // saved) kept whatever was already live instead of falling back to a
-    // default. Same bug class as v1.49's fix, just missed for field back
-    // then. Per-field ?? default now, like every other block.
-    S.field.enabled = scene.field?.enabled ?? false;
-    S.field.speed = scene.field?.speed ?? 0.45;
-    S.field.damping = scene.field?.damping ?? 0.02;
-    S.field.freq = scene.field?.freq ?? 0.6;
-    S.field.amp = scene.field?.amp ?? 0.4;
-    S.field.substeps = scene.field?.substeps ?? 2;
-    S.field.res = scene.field?.res ?? 320;
-    S.field.gain = scene.field?.gain ?? 2.5;
-    S.field.colorMode = scene.field?.colorMode ?? 'spectral';
-    S.field.fog = scene.field?.fog ?? 0;
-    S.field.boundary = scene.field?.boundary ?? 'reflect';
-    S.field.continuous = scene.field?.continuous ?? true;
-    S.field.waveform = scene.field?.waveform ?? 'continuous';
-    S.field.pulseRate = scene.field?.pulseRate ?? 1.2;
-    S.field.pulseWidth = scene.field?.pulseWidth ?? 0.16;
-    S.field.pulsePhase = 0;
-    S.field.phase = 0;
+
+    // Wave field: own emitters + runtime phases restart
     S.field.emittersNorm = (Array.isArray(scene.field?.emittersNorm) && scene.field.emittersNorm.length)
       ? JSON.parse(JSON.stringify(scene.field.emittersNorm)) : [{ nx: 0.5, ny: 0.5 }];
-    S.field.geometric = scene.field?.geometric ?? true;
-    S.field.rot = scene.field?.rot ?? 0;
-    S.field.spin = scene.field?.spin ?? 0;
-    S.field.radialMode = scene.field?.radialMode ?? 'off';
-    S.field.radialRate = scene.field?.radialRate ?? 0.2;
-    S.field.radialDepth = scene.field?.radialDepth ?? 1;
-    S.field.radialDuty = scene.field?.radialDuty ?? 0.5;
-    S.field.radialPhase = 0;
+    S.field.phase = 0; S.field.pulsePhase = 0; S.field.radialPhase = 0;
 
-    // Particles — no runtime-only fields live on S.particles (liveParticles/
-    // particleSpawnClock are separate module-scope state, deliberately NOT
-    // cleared here, same convention as liveRings: existing particles just
-    // keep bouncing under whatever physics the newly-loaded scene brought,
-    // rather than an abrupt clear on every scene switch).
-    S.particles.enabled = scene.particles?.enabled ?? false;
-    S.particles.shape = scene.particles?.shape ?? 'circle';
-    S.particles.size = scene.particles?.size ?? 6;
-    S.particles.maxCount = scene.particles?.maxCount ?? 600;
-    S.particles.gravityMode = scene.particles?.gravityMode ?? 'down';
-    S.particles.gravityStrength = scene.particles?.gravityStrength ?? 500;
-    S.particles.bounciness = scene.particles?.bounciness ?? 0.8;
-    S.particles.friction = scene.particles?.friction ?? 0.15;
-    S.particles.spawnRate = scene.particles?.spawnRate ?? 0;
-    S.particles.spawnSpeed = Array.isArray(scene.particles?.spawnSpeed) ? [...scene.particles.spawnSpeed] : [60, 160];
-    S.particles.spawnSpread = scene.particles?.spawnSpread ?? 3;
-    S.particles.spawnAngle = scene.particles?.spawnAngle ?? 0;
-    S.particles.spawnCone = scene.particles?.spawnCone ?? 360;
-    S.particles.burstCount = scene.particles?.burstCount ?? 60;
-    S.particles.groups = scene.particles?.groups ?? 3;
-    S.particles.activeGroup = scene.particles?.activeGroup ?? 0;
-    S.particles.scheme = scene.particles?.scheme ?? 'rainbow';
+    // Particles. Live particles (liveParticles/particleSpawnClock, module
+    // scope) are deliberately NOT cleared, same as liveRings: they keep
+    // bouncing under the newly loaded physics instead of vanishing.
     S.particles.palette = Array.isArray(scene.particles?.palette) && scene.particles.palette.length
       ? scene.particles.palette.map(c => ({ ...c })) : [{ h: 0, s: 80, l: 55 }];
     S.particles.emittersNorm = Array.isArray(scene.particles?.emittersNorm) && scene.particles.emittersNorm.length
       ? JSON.parse(JSON.stringify(scene.particles.emittersNorm)) : [{ nx: 0.5, ny: 0.72 }];
 
-    // Shape (widthWave)
-    S.widthWave.enabled = scene.widthWave?.enabled ?? false;
-    S.widthWave.shape = scene.widthWave?.shape ?? 'circle';
-    S.widthWave.freq = scene.widthWave?.freq ?? 0.5;
-    S.widthWave.speed = scene.widthWave?.speed ?? 0;
-    S.widthWave.duty = scene.widthWave?.duty ?? 0.5;
-    S.widthWave.rotation = scene.widthWave?.rotation ?? 0;
-
-    // Center motion
-    S.motion.mode = scene.motion?.mode || 'off';
-    S.motion.speed = scene.motion?.speed || 0.15;
-    S.motion.range = scene.motion?.range || 0.2;
-    S.motion.ratio = scene.motion?.ratio || 1.5;
-    S.motion.phaseOffset = scene.motion?.phaseOffset || 90;
     S.motion.time = 0;
-
-    S.blendMode = scene.blendMode ?? 'normal';
-    S.overlap.enabled = scene.overlap?.enabled ?? false;
-    S.overlap.minCount = scene.overlap?.minCount ?? 2;
 
     // Rebuild
     buildShape();
@@ -5065,6 +5002,10 @@
     rebuildBeamSwatches();
     rebuildBeamSpeedInputs();
     syncUIFromState();
+  }
+
+  function applySceneInstant(scene) {
+    loadSceneData(sanitizeScene(scene)); // untrusted input -- see sanitizeScene()
   }
 
   /* Filled slider tracks. The accent fills the track up to the thumb so a
@@ -5296,14 +5237,27 @@
   }
 
   function lerpScene(from, to, t) {
-    // Lerp continuous values
-    S.reflectSlider = lerp(from.reflectSlider, to.reflectSlider, t);
+    // Plain fields: blend rule per row of SCENE_FIELDS. A block missing from
+    // either scene blends from/to its defaults, the same values
+    // loadSceneData() snaps to when the transition ends.
+    const bendBefore = S.wallBend;
+    for (const f of SCENE_FIELDS) {
+      const b = f.blend;
+      if (b === 'start' || b === 'end') continue;
+      const x = sceneFieldValue(from, f), y = sceneFieldValue(to, f);
+      setSceneField(f,
+        b === 'lerp' ? lerp(x, y, t) :
+        b === 'int' ? Math.round(lerp(x, y, t)) :
+        b === 'angle' ? lerpAngle(x, y, t) :
+        b === 'vec' ? x.map((v, i) => lerp(v, y[i] ?? v, t)) :
+        (t > 0.5 ? y : x)); // 'mid'
+    }
     S.reflectivity = 1 - Math.pow(1 - S.reflectSlider, 3.2);
-    // Don't lerp maxBounces here - it's handled per-beam in updateTransition
-    S.beamWidth = lerp(from.beamWidth, to.beamWidth, t);
-    S.beamAlpha = lerp(from.beamAlpha ?? 1, to.beamAlpha ?? 1, t);
-    S.beamAbsorb = lerp(from.beamAbsorb ?? 0, to.beamAbsorb ?? 0, t);
-    S.beamHueDrift = lerp(from.beamHueDrift ?? 0, to.beamHueDrift ?? 0, t);
+    if (S.wallBend !== bendBefore) bendWalls(); // re-derive wall geometry only when it moves
+    // maxBounces and beamCount are stepped per beam in updateTransition()
+    S.segments = lerpSegments(from, to, t);
+    S.trails.wallMode = readTrailWallMode(t > 0.5 ? to.trails : from.trails);
+
     // Per-beam material trims: element-wise lerp (missing entries = neutral)
     ensurePerBeamMaterial(S.beamCount | 0);
     const fO = from.perBeamOpacity || [], tO = to.perBeamOpacity || [];
@@ -5314,12 +5268,6 @@
       S.perBeamAbsorb[i] = lerp(fA[i] ?? 1, tA[i] ?? 1, t);
       S.perBeamHueDrift[i] = lerp(fH[i] ?? 0, tH[i] ?? 0, t);
     }
-    S.spreadDeg = lerp(from.spreadDeg, to.spreadDeg, t);
-    S.angleDeg = lerpAngle(from.angleDeg, to.angleDeg, t);
-    S.rotationSpeed = lerp(from.rotationSpeed, to.rotationSpeed, t);
-    S.speedMultiplier = lerp(from.speedMultiplier, to.speedMultiplier, t);
-    S.patternBase = lerp(from.patternBase, to.patternBase, t);
-    S.segments = lerpSegments(from, to, t);
     // Handle all emitters in the current array
     for (let i = 0; i < S.emittersNorm.length; i++) {
       const fromPos = from.emittersNorm[i] || { nx: 0.5, ny: 0.5 };
@@ -5330,7 +5278,7 @@
       };
     }
     updateEmittersFromNorm();
-    
+
     // Lerp per-beam phases
     const fromPhases = from.perBeamPhase || [];
     const toPhases = to.perBeamPhase || [];
@@ -5340,14 +5288,14 @@
       // Use angle lerp for phases to handle wraparound
       S.perBeamPhase[i] = lerpAngle(fromPhase, toPhase, t);
     }
-    
+
     // Lerp colors for all beams
     const targetPalette = to.beamPalette || [];
     const sourcePalette = from.beamPalette || [];
-    
+
     for (let i = 0; i < S.beamPalette.length; i++) {
       const targetCol = targetPalette[i] || { h: 0, s: 0, l: 50 };
-      
+
       if (i < sourcePalette.length) {
         S.beamPalette[i] = lerpHSL(sourcePalette[i], targetCol, t);
       } else {
@@ -5356,16 +5304,16 @@
         S.beamPalette[i] = lerpHSL(neutralCol, targetCol, t);
       }
     }
-    
+
     // Also lerp emitter palettes
     for (let em = 0; em < S.emitterPalettes.length; em++) {
       const emPalette = S.emitterPalettes[em];
       const toEmPalette = (to.emitterPalettes && to.emitterPalettes[em]) || targetPalette;
       const fromEmPalette = (from.emitterPalettes && from.emitterPalettes[em]) || sourcePalette;
-      
+
       for (let i = 0; i < emPalette.length; i++) {
         const targetCol = toEmPalette[i] || { h: 0, s: 0, l: 50 };
-        
+
         if (i < fromEmPalette.length) {
           emPalette[i] = lerpHSL(fromEmPalette[i], targetCol, t);
         } else {
@@ -5374,7 +5322,7 @@
         }
       }
     }
-    
+
     // Lerp per-beam speeds
     const fromSpeeds = from.perBeamSpeed || [];
     const toSpeeds = to.perBeamSpeed || [];
@@ -5383,110 +5331,17 @@
       const toSpd = toSpeeds[i] || 0;
       S.perBeamSpeed[i] = lerp(fromSpd, toSpd, t);
     }
-    
-    // Lerp trails
-    const fromTrails = from.trails || { enabled: false, length: 20, opacity: 1, hueShift: 0 };
-    const toTrails = to.trails || { enabled: false, length: 20, opacity: 1, hueShift: 0 };
-    S.trails.enabled = t > 0.5 ? toTrails.enabled : fromTrails.enabled;
-    S.trails.length = Math.round(lerp(fromTrails.length, toTrails.length, t));
-    S.trails.opacity = lerp(fromTrails.opacity, toTrails.opacity, t);
-    S.trails.hueShift = lerp(fromTrails.hueShift, toTrails.hueShift, t);
-    S.trails.satShift = lerp(fromTrails.satShift ?? 0, toTrails.satShift ?? 0, t);
-    S.trails.style = (t > 0.5 ? toTrails : fromTrails).style ?? 'full';
-    S.trails.substeps = Math.round(lerp(fromTrails.substeps ?? 1, toTrails.substeps ?? 1, t));
-    S.trails.filter = t > 0.5 ? (toTrails.filter ?? 'smooth') : (fromTrails.filter ?? 'smooth');
-    S.trails.cutoff = lerp(fromTrails.cutoff ?? 0.015, toTrails.cutoff ?? 0.015, t);
-    S.trails.fbZoom = lerp(fromTrails.fbZoom ?? 0, toTrails.fbZoom ?? 0, t);
-    S.trails.fbSpin = lerp(fromTrails.fbSpin ?? 0, toTrails.fbSpin ?? 0, t);
-    S.trails.fbDriftX = lerp(fromTrails.fbDriftX ?? 0, toTrails.fbDriftX ?? 0, t);
-    S.trails.fbDriftY = lerp(fromTrails.fbDriftY ?? 0, toTrails.fbDriftY ?? 0, t);
-    S.trails.beatEcho = lerp(fromTrails.beatEcho ?? 0, toTrails.beatEcho ?? 0, t);
-    // Mode is an enum — snap at the midpoint like the other enum fields; the
-    // two numeric parts interpolate normally.
-    S.trails.driftMode = (t > 0.5 ? toTrails : fromTrails).driftMode ?? 'off';
-    S.trails.driftRate = lerp(fromTrails.driftRate ?? 0.15, toTrails.driftRate ?? 0.15, t);
-    S.trails.driftAmount = lerp(fromTrails.driftAmount ?? 0.006, toTrails.driftAmount ?? 0.006, t);
-    S.trails.driftSides = Math.round(lerp(fromTrails.driftSides ?? 6, toTrails.driftSides ?? 6, t));
-    S.trails.wallMode = readTrailWallMode(t > 0.5 ? toTrails : fromTrails);
 
-    // Lerp widthWave (Shape)
-    const fromWave = from.widthWave || { enabled: false, shape: 'circle', freq: 0.5, speed: 0, duty: 0.5, rotation: 0 };
-    const toWave = to.widthWave || { enabled: false, shape: 'circle', freq: 0.5, speed: 0, duty: 0.5, rotation: 0 };
-    S.widthWave.enabled = t > 0.5 ? toWave.enabled : fromWave.enabled;
-    S.widthWave.shape = t > 0.5 ? toWave.shape : fromWave.shape;
-    S.widthWave.freq = lerp(fromWave.freq, toWave.freq, t);
-    S.widthWave.speed = lerp(fromWave.speed, toWave.speed, t);
-    S.widthWave.duty = lerp(fromWave.duty, toWave.duty, t);
-    S.widthWave.rotation = lerp(fromWave.rotation, toWave.rotation, t);
-    
-    // Lerp wall bend (re-derives wall geometry only when the value moves)
-    const newBend = lerp(from.wallBend ?? S.wallBend, to.wallBend ?? S.wallBend, t);
-    if (newBend !== S.wallBend) {
-      S.wallBend = newBend;
-      bendWalls();
-    }
-
-    // Lerp beam edge gradient (older scenes keep current settings)
-    const edgeNow = { width: S.beamEdge.width, intensity: S.beamEdge.intensity, shape: S.beamEdge.shape, tintOn: S.beamEdge.tintOn, tint: S.beamEdge.tint, tintAmount: S.beamEdge.tintAmount };
-    const fromEdge = from.beamEdge || edgeNow;
-    const toEdge = to.beamEdge || edgeNow;
-    S.beamEdge.width = lerp(fromEdge.width ?? 0.6, toEdge.width ?? 0.6, t);
-    S.beamEdge.intensity = lerp(fromEdge.intensity ?? 0, toEdge.intensity ?? 0, t);
-    S.beamEdge.shape = t > 0.5 ? (toEdge.shape ?? 'soft') : (fromEdge.shape ?? 'soft');
-    S.beamEdge.tintOn = t > 0.5 ? (toEdge.tintOn ?? false) : (fromEdge.tintOn ?? false);
-    const fromTint = fromEdge.tint ?? [1, 0.6, 0.2], toTint = toEdge.tint ?? [1, 0.6, 0.2];
-    S.beamEdge.tint = [lerp(fromTint[0], toTint[0], t), lerp(fromTint[1], toTint[1], t), lerp(fromTint[2], toTint[2], t)];
-    S.beamEdge.tintAmount = lerp(fromEdge.tintAmount ?? 0.6, toEdge.tintAmount ?? 0.6, t);
-    const coreNow = { width: S.beamCore.width, intensity: S.beamCore.intensity };
-    const fromCore = from.beamCore || coreNow, toCore = to.beamCore || coreNow;
-    S.beamCore.width = lerp(fromCore.width ?? 0.25, toCore.width ?? 0.25, t);
-    S.beamCore.intensity = lerp(fromCore.intensity ?? 0, toCore.intensity ?? 0, t);
-
-    // Lerp bloom (older scenes without bloom keep the current settings)
-    const bloomNow = { enabled: S.bloom.enabled, strength: S.bloom.strength, threshold: S.bloom.threshold };
-    const fromBloom = from.bloom || bloomNow;
-    const toBloom = to.bloom || bloomNow;
-    S.bloom.enabled = t > 0.5 ? (toBloom.enabled ?? true) : (fromBloom.enabled ?? true);
-    S.bloom.strength = lerp(fromBloom.strength ?? 0.85, toBloom.strength ?? 0.85, t);
-    S.bloom.threshold = lerp(fromBloom.threshold ?? 0.3, toBloom.threshold ?? 0.3, t);
-
-    // Lerp kaleidoscope (older scenes without it keep the current settings)
-    const kNow = { enabled: S.kaleido.enabled, segments: S.kaleido.segments, rot: S.kaleido.rot, spin: S.kaleido.spin, mirror: S.kaleido.mirror };
-    const fromK = from.kaleido || kNow;
-    const toK = to.kaleido || kNow;
-    S.kaleido.enabled = t > 0.5 ? (toK.enabled ?? false) : (fromK.enabled ?? false);
-    S.kaleido.mirror = t > 0.5 ? (toK.mirror ?? true) : (fromK.mirror ?? true);
-    S.kaleido.segments = Math.round(lerp(fromK.segments ?? 6, toK.segments ?? 6, t));
-    S.kaleido.rot = lerpAngle(fromK.rot ?? 0, toK.rot ?? 0, t);
-    S.kaleido.spin = lerp(fromK.spin ?? 0, toK.spin ?? 0, t);
-
-    // Lerp generative (older scenes without it keep the current settings)
-    const gNow = { enabled: S.generative.enabled, style: S.generative.style, speed: S.generative.speed, scale: S.generative.scale, hue: S.generative.hue };
-    const fromG = from.generative || gNow;
-    const toG = to.generative || gNow;
-    S.generative.enabled = t > 0.5 ? (toG.enabled ?? false) : (fromG.enabled ?? false);
-    S.generative.style = t > 0.5 ? (toG.style ?? 'aurora') : (fromG.style ?? 'aurora');
-    S.generative.speed = lerp(fromG.speed ?? 1, toG.speed ?? 1, t);
-    S.generative.scale = lerp(fromG.scale ?? 1, toG.scale ?? 1, t);
-    S.generative.hue = lerp(fromG.hue ?? 0, toG.hue ?? 0, t);
-
-    // Blend mode (instant at midpoint)
-    S.blendMode = t > 0.5 ? (to.blendMode ?? 'normal') : (from.blendMode ?? 'normal');
-    const overlapSrc = t > 0.5 ? to.overlap : from.overlap;
-    S.overlap.enabled = overlapSrc?.enabled ?? false;
-    S.overlap.minCount = overlapSrc?.minCount ?? 2;
-
-    // Beams visibility + wave-field mode switch at the midpoint
-    S.showBeams = t > 0.5 ? (to.showBeams ?? true) : (from.showBeams ?? true);
-    const toField = (to.field && to.field.enabled) || false;
-    const fromField = (from.field && from.field.enabled) || false;
-    const wantField = t > 0.5 ? toField : fromField;
+    // Wave-field mode switches at the midpoint (clearing on the way in)
+    const wantField = !!(t > 0.5 ? to.field?.enabled : from.field?.enabled);
     if (wantField !== S.field.enabled) { S.field.enabled = wantField; if (wantField) clearField(); }
 
-    // Rings: numeric fields lerp, the rest switches at the midpoint
-    const ringsNow = S.rings;
-    const fromRings = from.rings || ringsNow;
-    const toRings = to.rings || ringsNow;
+    // Rings: numeric fields lerp, the rest switches at the midpoint. A scene
+    // without rings blends towards rings off (or a legacy waves scene's own
+    // settings), matching what loadSceneData() sets at the end.
+    const ringsOf = sc => sc.rings || (sc.emissionMode === 'waves'
+      ? { enabled: true, rainbow: sc.waveRainbow ?? true, taper: sc.waveTaper ?? 0 } : { enabled: false });
+    const fromRings = ringsOf(from), toRings = ringsOf(to);
     S.rings.enabled = t > 0.5 ? (toRings.enabled ?? false) : (fromRings.enabled ?? false);
     S.rings.rainbow = t > 0.5 ? (toRings.rainbow ?? true) : (fromRings.rainbow ?? true);
     // speed/lifetime are [min,max] ranges — lerp each bound
@@ -5496,7 +5351,7 @@
     S.rings.lifetime = [lerp(fLt[0], tLt[0], t), lerp(fLt[1], tLt[1], t)];
     S.rings.fade = 1.3; // fixed
     S.rings.taper = lerp(fromRings.taper ?? 0, toRings.taper ?? 0, t);
-    
+
     // Throttle UI sync to ~10Hz during transition — sliders don't need 60fps updates,
     // and writing to dozens of form fields every frame causes measurable layout work
     const nowMs = performance.now();
@@ -5513,22 +5368,21 @@
   function startTransition(targetScene) {
     targetScene = sanitizeScene(targetScene); // kept as S.transition.to and read every frame
     if (S.transitionDuration <= 0) {
-      applySceneInstant(targetScene);
+      loadSceneData(targetScene);
       return;
     }
-    
+
     // IMPORTANT: Capture current state FIRST, before any modifications
     const fromScene = captureScene();
     const currentBeamCount = S.beamCount;
+    // updateTransition() reads these two straight off the target
+    targetScene.beamCount = sceneFieldValue(targetScene, SCENE_FIELD.beamCount);
+    targetScene.maxBounces = sceneFieldValue(targetScene, SCENE_FIELD.maxBounces);
     const targetBeamCount = targetScene.beamCount;
-    
+
     // Apply instant properties (shape, pattern type, etc.)
-    S.polygonType = targetScene.polygonType;
-    S.sides = targetScene.sides;
-    S.beamScheme = targetScene.beamScheme;
-    S.speedPattern = targetScene.speedPattern;
+    for (const f of SCENE_FIELDS) if (f.blend === 'start') setSceneField(f, sceneFieldValue(targetScene, f));
     S.segments = readSegments(targetScene);
-    S.speedMax = targetScene.speedMax;
     
     // Rebuild shape
     buildShape();
@@ -10640,167 +10494,10 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
 
   function applyPreset(P) {
     P = sanitizeScene(P); // untrusted input (?state= links, imported files) -- see sanitizeScene()
-    Object.assign(S, {
-      polygonType: P.polygonType || 'circle', sides: P.sides || 5, wallBend: P.wallBend ?? 0, eccentricity: P.eccentricity ?? 0.6, beamWidth: P.beamWidth || 2,
-      beamAlpha: P.beamAlpha ?? 1, beamAbsorb: P.beamAbsorb ?? 0, beamHueDrift: P.beamHueDrift ?? 0,
-      perBeamOpacity: Array.isArray(P.perBeamOpacity) ? [...P.perBeamOpacity] : [],
-      perBeamAbsorb: Array.isArray(P.perBeamAbsorb) ? [...P.perBeamAbsorb] : [],
-      perBeamHueDrift: Array.isArray(P.perBeamHueDrift) ? [...P.perBeamHueDrift] : [],
-      reflectSlider: P.reflectSlider ?? 0.8, maxBounces: P.maxBounces || 8, beamCount: P.beamCount || 1,
-      spreadDeg: P.spreadDeg ?? 0, angleDeg: P.angleDeg ?? 0, rotationSpeed: P.rotationSpeed ?? 0,
-      speedMax: P.speedMax || 5, speedMultiplier: P.speedMultiplier ?? 0.01,
-      beamScheme: P.beamScheme || 'grayscale',
-      beamPalette: P.beamPalette || [], perBeamSpeed: P.perBeamSpeed || [], perBeamPhase: P.perBeamPhase || [],
-      speedPattern: P.speedPattern || 'prime', patternBase: P.patternBase || 1,
-      blendMode: P.blendMode ?? 'normal'
-    });
-    // Derive reflectivity from slider (applySceneInstant does this; keep in sync)
-    S.reflectivity = 1 - Math.pow(1 - S.reflectSlider, 3.2);
-    if (P.emittersNorm) {
-      S.emittersNorm = P.emittersNorm;
-      S.emitters = P.emittersNorm.map(() => ({ x: 0, y: 0 }));
-    }
-    S.emitterGeo = P.emitterGeo ?? true;
-    S.emitterRot = P.emitterRot ?? 0;
-    S.emitterSpin = P.emitterSpin ?? 0;
-    S.emitterRadiusN = P.emitterRadiusN ?? 0.32;
-    if (P.emitterPalettes) {
-      S.emitterPalettes = P.emitterPalettes;
-    }
-    S.segments = readSegments(P);
-    // Same fix as applySceneInstant() above, same reason: these used to be
-    // `if (P.X) {...}`, which left S.X untouched (keeping whatever was
-    // already loaded) for any preset/state-URL/autosave payload saved
-    // before that feature existed, rather than resetting to X's own
-    // defaults. modRoutes/beat below are deliberately NOT included in this
-    // fix -- they're rig config loaded separately by loadModConfig() before
-    // any preset applies (see its own comment), not part of a scene's own
-    // data, and captureScene() doesn't even serialize them.
-    S.trails.enabled = P.trails?.enabled ?? false;
-    S.trails.length = P.trails?.length ?? 20;
-    S.trails.opacity = P.trails?.opacity ?? 1;
-    S.trails.hueShift = P.trails?.hueShift ?? 0;
-    S.trails.satShift = P.trails?.satShift ?? 0;
-    S.trails.style = P.trails?.style ?? 'full';
-    S.trails.substeps = P.trails?.substeps ?? 1;
-    S.trails.filter = P.trails?.filter ?? 'smooth';
-    S.trails.cutoff = P.trails?.cutoff ?? 0.015;
-    S.trails.fbZoom = P.trails?.fbZoom ?? 0;
-    S.trails.fbSpin = P.trails?.fbSpin ?? 0;
-    S.trails.fbDriftX = P.trails?.fbDriftX ?? 0;
-    S.trails.fbDriftY = P.trails?.fbDriftY ?? 0;
-    S.trails.beatEcho = P.trails?.beatEcho ?? 0;
-    S.trails.driftMode = P.trails?.driftMode ?? 'off';
-    S.trails.driftRate = P.trails?.driftRate ?? 0.15;
-    S.trails.driftAmount = P.trails?.driftAmount ?? 0.006;
-    S.trails.driftSides = P.trails?.driftSides ?? 6;
-    S.trails.wallMode = readTrailWallMode(P.trails);
-    S.widthWave.enabled = P.widthWave?.enabled ?? false;
-    S.widthWave.shape = P.widthWave?.shape ?? 'circle';
-    S.widthWave.freq = P.widthWave?.freq ?? 0.5;
-    S.widthWave.speed = P.widthWave?.speed ?? 0;
-    S.widthWave.duty = P.widthWave?.duty ?? 0.5;
-    S.widthWave.rotation = P.widthWave?.rotation ?? 0;
-    S.motion.mode = P.motion?.mode || 'off';
-    S.motion.speed = P.motion?.speed ?? 0.15;
-    S.motion.range = P.motion?.range ?? 0.2;
-    S.motion.ratio = P.motion?.ratio ?? 1.5;
-    S.motion.phaseOffset = P.motion?.phaseOffset ?? 90;
-    S.bloom.enabled = P.bloom?.enabled ?? true;
-    S.bloom.strength = P.bloom?.strength ?? 0.85;
-    S.bloom.threshold = P.bloom?.threshold ?? 0.3;
-    S.kaleido.enabled = P.kaleido?.enabled ?? false;
-    S.kaleido.segments = P.kaleido?.segments ?? 6;
-    S.kaleido.rot = P.kaleido?.rot ?? 0;
-    S.kaleido.spin = P.kaleido?.spin ?? 0;
-    S.kaleido.mirror = P.kaleido?.mirror ?? true;
-    S.overlap.enabled = P.overlap?.enabled ?? false;
-    S.overlap.minCount = P.overlap?.minCount ?? 2;
-    S.generative.enabled = P.generative?.enabled ?? false;
-    S.generative.style = P.generative?.style ?? 'aurora';
-    S.generative.speed = P.generative?.speed ?? 1;
-    S.generative.scale = P.generative?.scale ?? 1;
-    S.generative.hue = P.generative?.hue ?? 0;
-    S.beamEdge.width = P.beamEdge?.width ?? 0.6;
-    S.beamEdge.intensity = P.beamEdge?.intensity ?? 0;
-    S.beamEdge.shape = P.beamEdge?.shape ?? 'soft';
-    S.beamEdge.tintOn = P.beamEdge?.tintOn ?? false;
-    S.beamEdge.tint = Array.isArray(P.beamEdge?.tint) ? [...P.beamEdge.tint] : [1, 0.6, 0.2];
-    S.beamEdge.tintAmount = P.beamEdge?.tintAmount ?? 0.6;
-    S.beamCore.width = P.beamCore?.width ?? 0.25;
-    S.beamCore.intensity = P.beamCore?.intensity ?? 0;
-    S.phosphor.enabled = P.phosphor?.enabled ?? false;
-    S.phosphor.persistence = P.phosphor?.persistence ?? 2.5;
-    S.phosphor.intensity = P.phosphor?.intensity ?? 1;
-    S.phosphor.width = P.phosphor?.width ?? 12;
-    S.showBeams = P.showBeams ?? true;
-    if (P.rings) {
-      S.rings = JSON.parse(JSON.stringify(P.rings));
-      if (!Array.isArray(S.rings.emittersNorm) || !S.rings.emittersNorm.length) {
-        S.rings.emittersNorm = [{ nx: 0.5, ny: 0.5 }];
-      }
-      S.rings.speed = normRange(S.rings.speed, [250, 400]);
-      S.rings.lifetime = normRange(S.rings.lifetime, [8, 16]);
-      S.rings.speedMul = S.rings.speedMul ?? 1;
-      S.rings.autoSpawn = S.rings.autoSpawn ?? false;
-      S.rings.rot = S.rings.rot ?? 0; S.rings.spin = S.rings.spin ?? 0;
-      S.rings.fade = 1.3; // fixed, no UI
-    } else if (P.emissionMode === 'waves') {
-      S.rings.enabled = true;
-      S.rings.rainbow = P.waveRainbow ?? true;
-      S.rings.taper = P.waveTaper ?? 0;
-    } else {
-      S.rings.enabled = false;
-    }
-    // v1.53 fix: same shallow-merge leak as applySceneInstant's field block -- see its comment.
-    S.field.enabled = P.field?.enabled ?? false;
-    S.field.speed = P.field?.speed ?? 0.45;
-    S.field.damping = P.field?.damping ?? 0.02;
-    S.field.freq = P.field?.freq ?? 0.6;
-    S.field.amp = P.field?.amp ?? 0.4;
-    S.field.substeps = P.field?.substeps ?? 2;
-    S.field.res = P.field?.res ?? 320;
-    S.field.gain = P.field?.gain ?? 2.5;
-    S.field.colorMode = P.field?.colorMode ?? 'spectral';
-    S.field.fog = P.field?.fog ?? 0;
-    S.field.boundary = P.field?.boundary ?? 'reflect';
-    S.field.continuous = P.field?.continuous ?? true;
-    S.field.waveform = P.field?.waveform ?? 'continuous';
-    S.field.pulseRate = P.field?.pulseRate ?? 1.2;
-    S.field.pulseWidth = P.field?.pulseWidth ?? 0.16;
-    S.field.pulsePhase = 0;
-    S.field.phase = 0;
-    S.field.emittersNorm = (Array.isArray(P.field?.emittersNorm) && P.field.emittersNorm.length)
-      ? JSON.parse(JSON.stringify(P.field.emittersNorm)) : [{ nx: 0.5, ny: 0.5 }];
-    S.field.geometric = P.field?.geometric ?? true;
-    S.field.rot = P.field?.rot ?? 0;
-    S.field.spin = P.field?.spin ?? 0;
-    S.field.radialMode = P.field?.radialMode ?? 'off';
-    S.field.radialRate = P.field?.radialRate ?? 0.2;
-    S.field.radialDepth = P.field?.radialDepth ?? 1;
-    S.field.radialDuty = P.field?.radialDuty ?? 0.5;
-    S.field.radialPhase = 0;
-    S.particles.enabled = P.particles?.enabled ?? false;
-    S.particles.shape = P.particles?.shape ?? 'circle';
-    S.particles.size = P.particles?.size ?? 6;
-    S.particles.maxCount = P.particles?.maxCount ?? 600;
-    S.particles.gravityMode = P.particles?.gravityMode ?? 'down';
-    S.particles.gravityStrength = P.particles?.gravityStrength ?? 500;
-    S.particles.bounciness = P.particles?.bounciness ?? 0.8;
-    S.particles.friction = P.particles?.friction ?? 0.15;
-    S.particles.spawnRate = P.particles?.spawnRate ?? 0;
-    S.particles.spawnSpeed = Array.isArray(P.particles?.spawnSpeed) ? [...P.particles.spawnSpeed] : [60, 160];
-    S.particles.spawnSpread = P.particles?.spawnSpread ?? 3;
-    S.particles.spawnAngle = P.particles?.spawnAngle ?? 0;
-    S.particles.spawnCone = P.particles?.spawnCone ?? 360;
-    S.particles.burstCount = P.particles?.burstCount ?? 60;
-    S.particles.groups = P.particles?.groups ?? 3;
-    S.particles.activeGroup = P.particles?.activeGroup ?? 0;
-    S.particles.scheme = P.particles?.scheme ?? 'rainbow';
-    S.particles.palette = Array.isArray(P.particles?.palette) && P.particles.palette.length
-      ? P.particles.palette.map(c => ({ ...c })) : [{ h: 0, s: 80, l: 55 }];
-    S.particles.emittersNorm = Array.isArray(P.particles?.emittersNorm) && P.particles.emittersNorm.length
-      ? JSON.parse(JSON.stringify(P.particles.emittersNorm)) : [{ nx: 0.5, ny: 0.72 }];
+    loadSceneData(P);
+    // A preset file also carries the performance rig (matrix routes + beat
+    // actions). Only applied when present: the rig is loaded separately by
+    // loadModConfig() and is not part of a scene's own data.
     if (Array.isArray(P.modRoutes)) {
       S.modRoutes = P.modRoutes.filter(r => MOD_SOURCES[r.source] && MOD_PARAMS[r.target]);
       renderModRoutes();
@@ -10815,15 +10512,6 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
       syncBeatUI();
     }
     if (P.modRoutes || P.beat) saveModConfig();
-
-    // Sync UI using shared function
-    buildShape();
-    updateEmittersFromNorm();
-    ensurePaletteSize(S.beamCount);
-    rebuildBeamSwatches();
-    ensureSpeedArrays(S.beamCount);
-    rebuildBeamSpeedInputs();
-    syncUIFromState();
   }
 
   _on(savePresetBtn, 'click', () => {
@@ -16412,7 +16100,7 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
       get liveParticles() { return liveParticles; },
       // Segments / persistence surface for headless tests
       currentPreset, applyPreset, readSegments, syncSegmentsUI, captureScene, startTransition,
-      sanitizeScene, applySceneInstant,
+      sanitizeScene, applySceneInstant, lerpScene,
       // Manually advance one frame — testing/headless use (rAF doesn't fire
       // in hidden tabs, but WebGL still renders when driven directly)
       step: (t) => loopBody(t !== undefined ? t : performance.now())
