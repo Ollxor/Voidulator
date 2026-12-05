@@ -3088,6 +3088,33 @@
           <label class="clickable" data-reset="particlesFriction" data-i18n="particlesFriction">Friction</label>
           <input id="particlesFriction" type="range" min="0" max="3" step="0.01" value="0.15">
         </div>
+        <div class="subgrid" style="margin-top:8px;">
+          <label data-i18n="particlesWind">Wind</label>
+          <button class="btn" id="particlesWindToggle">Off</button>
+        </div>
+        <div class="subgrid" id="particlesWindRow">
+          <label class="clickable" data-reset="particlesWindSpeed" data-i18n="particlesWindSpeed">Wind speed</label>
+          <div class="ctrl-row">
+            <input id="particlesWindSpeed" type="range" min="0" max="600" step="5" value="120">
+            <input id="particlesWindSpeedNum" type="number" min="0" max="600" step="5" value="120">
+          </div>
+          <label class="clickable" data-reset="particlesWindGrip" data-i18n="particlesWindGrip">Grip</label>
+          <div class="ctrl-row">
+            <input id="particlesWindGrip" type="range" min="0" max="10" step="0.05" value="1.5">
+            <input id="particlesWindGripNum" type="number" min="0" max="10" step="0.05" value="1.5">
+          </div>
+          <label class="clickable" data-reset="particlesWindScale" data-i18n="particlesWindScale">Swirl size</label>
+          <div class="ctrl-row">
+            <input id="particlesWindScale" type="range" min="0.1" max="2" step="0.01" value="0.5">
+            <input id="particlesWindScaleNum" type="number" min="0.1" max="2" step="0.01" value="0.5">
+          </div>
+          <label class="clickable" data-reset="particlesWindEvolve" data-i18n="particlesWindEvolve">Change</label>
+          <div class="ctrl-row">
+            <input id="particlesWindEvolve" type="range" min="0" max="2" step="0.01" value="0.2">
+            <input id="particlesWindEvolveNum" type="number" min="0" max="2" step="0.01" value="0.2">
+          </div>
+        </div>
+        <div class="hint" data-i18n="hintParticlesWind">Wind is swirling air that carries the particles along. Grip is how quickly they pick up its speed; high grip makes them follow the swirls like smoke. Change is how fast the pattern shifts; 0 freezes it.</div>
         <div class="hint" data-i18n="hintParticlesGravity">Gravity pulls everything one way (90° is down). The attractor pulls toward the gold ring in the room, or pushes away when negative; drag the ring to move it. Even pulls equally everywhere, Spring pulls harder the further away a particle is, Orbit pulls harder up close, so a sideways throw ends up circling it.</div>
 
         <div class="subgrid" style="margin-top:8px;">
@@ -4111,6 +4138,15 @@
       emitMoveSides: 3,
       bounciness: 0.8,      // velocity fraction kept per wall bounce (0 = sticks, 1 = perfectly elastic)
       friction: 0.15,       // per-second exponential velocity damping (air drag)
+      // Wind: a swirling, slowly changing curl-noise flow. Particles are
+      // dragged toward the air's velocity at windGrip per second (see
+      // particleWind()). A pure function of position and the runtime wind
+      // clock, so it adds no per-particle randomness.
+      windOn: false,
+      windSpeed: 120,       // px/s, typical air speed of the flow
+      windGrip: 1.5,        // 1/s, how fast a particle takes on the air's velocity
+      windScale: 0.5,       // eddy size as a fraction of the room's diameter
+      windEvolve: 0.2,      // how fast the pattern changes (noise units per second, 0 = frozen)
       spawnRate: 0,         // continuous spawn, particles/sec (0 = off)
       spawnSpeed: [60, 160], // initial speed range at spawn, px/s
       spawnSpread: 3,        // px — radius of the random position jitter at spawn. 0 means every particle starts at the EXACT same point, which is the whole point of the control: with the direction cone narrow too, a drop of 200 renders as one dot and only separates later, from the room's own geometry rather than from any staged offset.
@@ -5079,6 +5115,9 @@
     ['particles.geometric', true, 'end'], ['particles.rot', 0, 'angle', 0, 360], ['particles.spin', 0, 'lerp', -180, 180],
     ['particles.spawnAim', 'fixed', 'mid'],
     ['particles.bounciness', 0.8, 'lerp'], ['particles.friction', 0.15, 'lerp'],
+    ['particles.windOn', false, 'mid'], ['particles.windSpeed', 120, 'lerp', 0, 600],
+    ['particles.windGrip', 1.5, 'lerp', 0, 10], ['particles.windScale', 0.5, 'lerp', 0.1, 2],
+    ['particles.windEvolve', 0.2, 'lerp', 0, 2],
     ['particles.spawnRate', 0, 'lerp', 0, 200], ['particles.spawnSpeed', [60, 160], 'vec'],
     ['particles.spawnSpread', 3, 'lerp'], ['particles.spawnAngle', 0, 'angle'], ['particles.spawnCone', 360, 'lerp'],
     ['particles.dropLaunch', false, 'mid'], ['particles.dropSpeed', [60, 160], 'vec'],
@@ -8171,6 +8210,105 @@ void main() {
     return { ax, ay };
   }
 
+  // ---- Wind: curl noise ----
+  // The air's velocity is the curl of a smooth scalar field psi(x, y, t):
+  // (dpsi/dy, -dpsi/dx). A curl has zero divergence, so the flow has no
+  // sources or sinks: it swirls and carries particles along without piling
+  // them into points, which plain noise-as-force does. psi is 3D Perlin
+  // gradient noise in (x, y, time), two octaves, with analytic x/y
+  // derivatives. Perlin, not value noise: value noise's derivative is zero
+  // on every lattice line, which would draw a visible grid into the flow.
+  // Fixed permutation (seeded LCG), so the wind is the same on every load
+  // and replays identically.
+  const WIND_PERM = new Uint8Array(512);
+  (function () {
+    const p = Array.from({ length: 256 }, (_, i) => i);
+    let s = 0x2545f491;
+    for (let i = 255; i > 0; i--) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const j = s % (i + 1);
+      const t = p[i]; p[i] = p[j]; p[j] = t;
+    }
+    for (let i = 0; i < 512; i++) WIND_PERM[i] = p[i & 255];
+  })();
+  // Perlin's 12 cube-edge gradients
+  const WIND_GRAD = new Float64Array([1,1,0, -1,1,0, 1,-1,0, -1,-1,0, 1,0,1, -1,0,1, 1,0,-1, -1,0,-1, 0,1,1, 0,-1,1, 0,1,-1, 0,-1,-1]);
+  const windD = new Float64Array(8), windGX = new Float64Array(8), windGY = new Float64Array(8);
+  function windTrilin(q, u, v, w) {
+    return q[0] + u * (q[1] - q[0]) + v * (q[2] - q[0]) + w * (q[4] - q[0])
+      + u * v * (q[0] - q[1] - q[2] + q[3]) + v * w * (q[0] - q[2] - q[4] + q[6])
+      + w * u * (q[0] - q[1] - q[4] + q[5])
+      + u * v * w * (-q[0] + q[1] + q[2] - q[3] + q[4] - q[5] - q[6] + q[7]);
+  }
+  // Adds the x/y derivatives of 3D Perlin noise at (x, y, z), times amp,
+  // into out[0], out[1]. Corner order: bit 0 = x, bit 1 = y, bit 2 = z.
+  function windNoiseGrad(x, y, z, amp, out) {
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    const fx = x - ix, fy = y - iy, fz = z - iz;
+    const X = ix & 255, Y = iy & 255, Z = iz & 255;
+    for (let c = 0; c < 8; c++) {
+      const cx = c & 1, cy = (c >> 1) & 1, cz = c >> 2;
+      const g = (WIND_PERM[WIND_PERM[WIND_PERM[X + cx] + Y + cy] + Z + cz] % 12) * 3;
+      const gx = WIND_GRAD[g], gy = WIND_GRAD[g + 1], gz = WIND_GRAD[g + 2];
+      windGX[c] = gx; windGY[c] = gy;
+      windD[c] = gx * (fx - cx) + gy * (fy - cy) + gz * (fz - cz);
+    }
+    const u = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+    const v = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+    const w = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+    const du = 30 * fx * fx * (fx - 1) * (fx - 1);
+    const dv = 30 * fy * fy * (fy - 1) * (fy - 1);
+    const a = windD[0], b = windD[1], c = windD[2], d = windD[3];
+    const e = windD[4], f = windD[5], g = windD[6], h = windD[7];
+    const k1 = b - a, k2 = c - a, k4 = a - b - c + d, k5 = a - c - e + g, k6 = a - b - e + f;
+    const k7 = -a + b + c - d + e - f - g + h;
+    out[0] += amp * (du * (k1 + k4 * v + k6 * w + k7 * v * w) + windTrilin(windGX, u, v, w));
+    out[1] += amp * (dv * (k2 + k5 * w + k4 * u + k7 * u * w) + windTrilin(windGY, u, v, w));
+  }
+  // grad psi in noise units: octave 1, plus octave 2 at twice the frequency,
+  // offset and rotated ~37 deg so the two lattices never line up.
+  const WIND_ROT_C = Math.cos(0.65), WIND_ROT_S = Math.sin(0.65);
+  const windG = new Float64Array(2);
+  function windPsiGrad(x, y, t) {
+    windG[0] = 0; windG[1] = 0;
+    windNoiseGrad(x, y, t, 1, windG);
+    const gx = windG[0], gy = windG[1];
+    windG[0] = 0; windG[1] = 0;
+    const x2 = 2 * (WIND_ROT_C * x - WIND_ROT_S * y) + 31.4, y2 = 2 * (WIND_ROT_S * x + WIND_ROT_C * y) + 17.7;
+    windNoiseGrad(x2, y2, t * 1.7 + 5.3, 0.5, windG);
+    // chain rule: d/dx of octave 2 = 2 * R^T applied to its own gradient
+    const hx = 2 * (WIND_ROT_C * windG[0] + WIND_ROT_S * windG[1]);
+    const hy = 2 * (-WIND_ROT_S * windG[0] + WIND_ROT_C * windG[1]);
+    windG[0] = gx + hx; windG[1] = gy + hy;
+    return windG;
+  }
+  // RMS of |grad psi| over a fixed sample, measured once, so windSpeed is
+  // the flow's typical speed in px/s whatever the noise's own scale is.
+  let windRms = 0;
+  function windNorm() {
+    if (windRms) return windRms;
+    let s = 0, n = 0;
+    for (let i = 0; i < 64; i++) for (let j = 0; j < 64; j++) {
+      const g = windPsiGrad(i * 0.173 + 0.05, j * 0.191 + 0.07, (i * 64 + j) * 0.0137);
+      s += g[0] * g[0] + g[1] * g[1]; n++;
+    }
+    windRms = Math.sqrt(s / n) || 1;
+    return windRms;
+  }
+  let particleWindT = 0;  // runtime wind clock (noise time), like the movers: never in S
+  // The air's velocity (px/s) at a px position. Room-relative coordinates,
+  // so the eddies keep their size relative to the room on any screen.
+  const windFlowOut = { u: 0, v: 0 };
+  function windFlow(x, y) {
+    const P = S.particles;
+    ensureRoomInradius();  // cached; advanceParticle already called it, the debug handle may not have
+    const L = Math.max(1, roomInradius * 2 * Math.max(0.05, P.windScale));
+    const g = windPsiGrad((x - roomInCx) / L, (y - roomInCy) / L, particleWindT);
+    const k = P.windSpeed / windNorm();
+    windFlowOut.u = g[1] * k; windFlowOut.v = -g[0] * k;
+    return windFlowOut;
+  }
+
   // One physics step for one particle. Sub-steps its own move (up to 4 wall
   // hits per frame) rather than moving the full frame distance and checking
   // once, so a fast particle clipping a corner still bounces correctly
@@ -8247,6 +8385,12 @@ void main() {
     const inR = ensureRoomInradius();
     const { ax, ay } = particleGravity(p);
     p.vx += ax * dt; p.vy += ay * dt;
+    // Wind drags the particle toward the air's velocity. Exact exponential
+    // approach (not grip * dt), so a high grip cannot overshoot the flow.
+    if (S.particles.windOn && S.particles.windGrip > 0) {
+      const f = windFlow(p.x, p.y), k = 1 - Math.exp(-S.particles.windGrip * dt);
+      p.vx += (f.u - p.vx) * k; p.vy += (f.v - p.vy) * k;
+    }
     // Exponential damping — frame-rate independent, same convention as the
     // rest of the app's decay effects (beat envelope, etc.), not a flat
     // per-frame multiply that would run at a different effective rate on a
@@ -8452,6 +8596,10 @@ void main() {
 
   function stepParticlesFixed(dtSec) {
     stepParticleMovers(dtSec);
+    if (S.particles.windOn) {
+      particleWindT += Math.max(0, S.particles.windEvolve) * dtSec;
+      if (particleWindT > 1e4) particleWindT -= 1e4;  // float hygiene; the noise is not periodic there, but a jump every ~14 h at full rate is harmless
+    }
     updateParticleEmitters();
     updateParticleAttractor();
     // "Max particles" used to be enforced only at spawn time, so lowering it
@@ -11647,6 +11795,7 @@ void main() {
   const particlesSpawnSpeedDR = makeDualRange('particlesSpawnSpeedSlot', 0, 500, 5,
     () => S.particles.spawnSpeed, r => S.particles.spawnSpeed = r, v => Math.round(v));
   const particlesLaunchToggleEl = _el('particlesLaunchToggle'), particlesLaunchRowEl = _el('particlesLaunchRow');
+  const particlesWindToggleEl = _el('particlesWindToggle'), particlesWindRowEl = _el('particlesWindRow');
   const particlesDropAngleEl = _el('particlesDropAngle'), particlesDropAngleNumEl = _el('particlesDropAngleNum');
   const particlesDropConeEl = _el('particlesDropCone'), particlesDropConeNumEl = _el('particlesDropConeNum');
   const particlesDropSpeedDR = makeDualRange('particlesDropSpeedSlot', 0, 500, 5,
@@ -11665,6 +11814,10 @@ void main() {
     ['particlesSpin', 'spin', -180, 180],
     ['particlesLifetime', 'lifetime', 0, 60],
     ['particlesFade', 'fade', 0, 10],
+    ['particlesWindSpeed', 'windSpeed', 0, 600],
+    ['particlesWindGrip', 'windGrip', 0, 10],
+    ['particlesWindScale', 'windScale', 0.1, 2],
+    ['particlesWindEvolve', 'windEvolve', 0, 2],
   ].map(([id, key, min, max, int]) => ({ key, min, max, int, el: _el(id), num: _el(id + 'Num') }));
   for (const pr of PARTICLE_PAIRS) {
     const set = (from, to) => {
@@ -11793,6 +11946,9 @@ void main() {
     particlesLaunchToggleEl.textContent = S.particles.dropLaunch ? 'On' : 'Off';
     particlesLaunchToggleEl.style.borderColor = S.particles.dropLaunch ? 'var(--accent)' : '';
     particlesLaunchRowEl.style.display = S.particles.dropLaunch ? '' : 'none';
+    particlesWindToggleEl.textContent = S.particles.windOn ? 'On' : 'Off';
+    particlesWindToggleEl.style.borderColor = S.particles.windOn ? 'var(--accent)' : '';
+    particlesWindRowEl.style.display = S.particles.windOn ? '' : 'none';
     particlesDropAngleEl.value = particlesDropAngleNumEl.value = S.particles.dropAngle;
     particlesDropConeEl.value = particlesDropConeNumEl.value = S.particles.dropCone;
     particlesDropSpeedDR.sync();
@@ -11839,6 +11995,7 @@ void main() {
   _on(particlesSpawnConeEl, 'input', () => { S.particles.spawnCone = clamp(parseFloat(particlesSpawnConeEl.value) || 0, 0, 360); particlesSpawnConeNumEl.value = S.particles.spawnCone; });
   _on(particlesSpawnConeNumEl, 'input', () => { S.particles.spawnCone = clamp(parseFloat(particlesSpawnConeNumEl.value) || 0, 0, 360); particlesSpawnConeEl.value = S.particles.spawnCone; });
   _on(particlesLaunchToggleEl, 'click', () => { S.particles.dropLaunch = !S.particles.dropLaunch; syncParticlesUI(); });
+  _on(particlesWindToggleEl, 'click', () => { S.particles.windOn = !S.particles.windOn; syncParticlesUI(); });
   _on(particlesDropAngleEl, 'input', () => { S.particles.dropAngle = parseFloat(particlesDropAngleEl.value) || 0; particlesDropAngleNumEl.value = S.particles.dropAngle; });
   _on(particlesDropAngleNumEl, 'input', () => { S.particles.dropAngle = clamp(parseFloat(particlesDropAngleNumEl.value) || 0, 0, 360); particlesDropAngleEl.value = S.particles.dropAngle; });
   _on(particlesDropConeEl, 'input', () => { S.particles.dropCone = clamp(parseFloat(particlesDropConeEl.value) || 0, 0, 360); particlesDropConeNumEl.value = S.particles.dropCone; });
@@ -12414,7 +12571,11 @@ void main() {
     ptSpawnSpread: { label: 'Particle spawn spread', get: () => S.particles.spawnSpread, set: v => S.particles.spawnSpread = v, min: 0, max: () => 40, range: () => 20 },
     ptEmitOrbit: { label: 'Spawn path size', get: () => S.particles.emitMoveSize, set: v => S.particles.emitMoveSize = v, min: 0, max: () => 1, range: () => 0.5 },
     ptEmitRate: { label: 'Spawn path speed', get: () => S.particles.emitMoveRate, set: v => S.particles.emitMoveRate = v, min: -1, max: () => 1, range: () => 0.5 },
-    ptFormSpin: { label: 'Spawn formation spin', get: () => S.particles.spin, set: v => S.particles.spin = v, min: -180, max: () => 180, range: () => 90 }
+    ptFormSpin: { label: 'Spawn formation spin', get: () => S.particles.spin, set: v => S.particles.spin = v, min: -180, max: () => 180, range: () => 90 },
+    ptWindSpeed: { label: 'Particle wind speed', get: () => S.particles.windSpeed, set: v => S.particles.windSpeed = v, min: 0, max: () => 600, range: () => 300 },
+    ptWindGrip: { label: 'Particle wind grip', get: () => S.particles.windGrip, set: v => S.particles.windGrip = v, min: 0, max: () => 10, range: () => 4 },
+    ptWindScale: { label: 'Particle wind swirl size', get: () => S.particles.windScale, set: v => S.particles.windScale = v, min: 0.1, max: () => 2, range: () => 0.5 },
+    ptWindEvolve: { label: 'Particle wind change', get: () => S.particles.windEvolve, set: v => S.particles.windEvolve = v, min: 0, max: () => 2, range: () => 1 }
   };
 
   const MOD_SOURCES = {
@@ -14519,6 +14680,12 @@ void main() {
       particlesSpawnAngle: "Direction",
       particlesSpawnCone: "Direction spread",
       particlesLaunch: "Launch",
+      particlesWind: "Wind",
+      particlesWindSpeed: "Wind speed",
+      particlesWindGrip: "Grip",
+      particlesWindScale: "Swirl size",
+      particlesWindEvolve: "Change",
+      hintParticlesWind: "Wind is swirling air that carries the particles along. Grip is how quickly they pick up its speed; high grip makes them follow the swirls like smoke. Change is how fast the pattern shifts; 0 freezes it.",
       particlesLaunchSpeed: "Launch speed",
       particlesLaunchAngle: "Launch direction",
       particlesLaunchCone: "Launch cone",
@@ -14870,6 +15037,12 @@ void main() {
       particlesSpawnAngle: "Dirección",
       particlesSpawnCone: "Dispersión angular",
       particlesLaunch: "Lanzamiento",
+      particlesWind: "Viento",
+      particlesWindSpeed: "Velocidad del viento",
+      particlesWindGrip: "Agarre",
+      particlesWindScale: "Tamaño de remolino",
+      particlesWindEvolve: "Cambio",
+      hintParticlesWind: "El viento es aire en remolinos que arrastra las partículas. Agarre es lo rápido que toman su velocidad; con mucho agarre siguen los remolinos como humo. Cambio es lo rápido que se transforma el patrón; 0 lo congela.",
       particlesLaunchSpeed: "Velocidad de lanzamiento",
       particlesLaunchAngle: "Dirección de lanzamiento",
       particlesLaunchCone: "Cono de lanzamiento",
@@ -15221,6 +15394,12 @@ void main() {
       particlesSpawnAngle: "Direção",
       particlesSpawnCone: "Dispersão angular",
       particlesLaunch: "Lançamento",
+      particlesWind: "Vento",
+      particlesWindSpeed: "Velocidade do vento",
+      particlesWindGrip: "Aderência",
+      particlesWindScale: "Tamanho do redemoinho",
+      particlesWindEvolve: "Mudança",
+      hintParticlesWind: "O vento é ar em redemoinhos que arrasta as partículas. Aderência é a rapidez com que ganham a sua velocidade; com muita aderência seguem os redemoinhos como fumo. Mudança é a rapidez com que o padrão se altera; 0 congela-o.",
       particlesLaunchSpeed: "Velocidade de lançamento",
       particlesLaunchAngle: "Direção de lançamento",
       particlesLaunchCone: "Cone de lançamento",
@@ -15572,6 +15751,12 @@ void main() {
       particlesSpawnAngle: "Direction",
       particlesSpawnCone: "Dispersion angulaire",
       particlesLaunch: "Lancer",
+      particlesWind: "Vent",
+      particlesWindSpeed: "Vitesse du vent",
+      particlesWindGrip: "Adhérence",
+      particlesWindScale: "Taille des tourbillons",
+      particlesWindEvolve: "Évolution",
+      hintParticlesWind: "Le vent est de l'air en tourbillons qui emporte les particules. L'adhérence est la vitesse à laquelle elles prennent sa vitesse ; forte, elles suivent les tourbillons comme de la fumée. Évolution est la vitesse à laquelle le motif change ; 0 le fige.",
       particlesLaunchSpeed: "Vitesse de lancer",
       particlesLaunchAngle: "Direction du lancer",
       particlesLaunchCone: "Cône du lancer",
@@ -16303,6 +16488,10 @@ void main() {
     particlesGravityStrength: () => FACTORY.particles.gravityStrength,
     particlesBounciness: () => FACTORY.particles.bounciness,
     particlesFriction: () => FACTORY.particles.friction,
+    particlesWindSpeed: () => FACTORY.particles.windSpeed,
+    particlesWindGrip: () => FACTORY.particles.windGrip,
+    particlesWindScale: () => FACTORY.particles.windScale,
+    particlesWindEvolve: () => FACTORY.particles.windEvolve,
     particlesGravityAngle: () => FACTORY.particles.gravityAngle,
     particlesAttract: () => FACTORY.particles.attractStrength,
     particlesSpawnRate: () => FACTORY.particles.spawnRate,
@@ -16946,7 +17135,8 @@ void main() {
                  emitters: particleEmitters.map(e => ({ x: e.x, y: e.y })),
                  spinDeg: particleSpinDeg };
       },
-      stepMover, syncParticlesUI,
+      stepMover, syncParticlesUI, windFlow, windPsiGrad,
+      get particleWindT() { return particleWindT; }, set particleWindT(v) { particleWindT = v; },
       // Segments / persistence surface for headless tests
       currentPreset, applyPreset, readSegments, syncSegmentsUI, captureScene, startTransition,
       sanitizeScene, applySceneInstant, lerpScene, SCENE_FIELDS, DEFAULT_SCENES_DB,

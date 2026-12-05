@@ -1100,6 +1100,126 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     r.bad.lifetime === 60 && r.bad.fade === 0 && r.ui === 4, JSON.stringify([r.trip, r.oldScene, r.bad, r.ui]));
 }
 
+// ---- 22. Wind (curl noise) ----
+// The flow must be divergence-free (that is the point of a curl: no sinks
+// that pile particles up), run at windSpeed, be followed at high grip, and
+// change nothing at all while off.
+{
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, out = {};
+    const still = { size: 3, maxCount: 3000, spawnSpread: 0, spawnCone: 0, gravityStrength: 0, attractStrength: 0,
+      friction: 0, bounciness: 0.8, spawnRate: 0, attractMove: 'off', emitMove: 'off', spawnSpin: 0, spin: 0,
+      lifetime: 0, windOn: true, windSpeed: 150, windGrip: 1.5, windScale: 0.5, windEvolve: 0.2 };
+    window.__setup({ shape: 'circle', particles: still });
+    V.advanceParticles(0);  // refresh the cached room centre/inradius
+    const c = window.__center();
+    V.particleWindT = 3.21;
+    // Divergence by central differences, relative to speed / eddy size
+    let divMax = 0, s2 = 0, n = 0, zero = 0;
+    const L = 800 * S.particles.windScale, h = 0.01;
+    for (let i = 0; i < 20; i++) for (let j = 0; j < 20; j++) {
+      const x = c.x + (i - 9.5) * 17.3, y = c.y + (j - 9.5) * 16.1;
+      const f = V.windFlow(x, y), u = f.u, v = f.v;
+      s2 += u * u + v * v; n++;
+      if (Math.hypot(u, v) < 1e-9) zero++;
+      const ux1 = V.windFlow(x + h, y).u, ux0 = V.windFlow(x - h, y).u;
+      const vy1 = V.windFlow(x, y + h).v, vy0 = V.windFlow(x, y - h).v;
+      const div = (ux1 - ux0) / (2 * h) + (vy1 - vy0) / (2 * h);
+      divMax = Math.max(divMax, Math.abs(div) * L / S.particles.windSpeed);
+    }
+    out.divMax = divMax; out.rms = Math.sqrt(s2 / n); out.zero = zero;
+    // Twice the speed setting, twice the flow
+    const f1 = { ...V.windFlow(c.x + 40, c.y - 30) };
+    S.particles.windSpeed = 300;
+    const f2 = { ...V.windFlow(c.x + 40, c.y - 30) };
+    out.lin = [f2.u / f1.u, f2.v / f1.v];
+    S.particles.windSpeed = 150;
+    // High grip, frozen pattern: particles move at the local air velocity.
+    // (Grip 40, past the slider's 10, set directly: on a curved streamline a
+    // particle lags the air by about v^2 / (radius * grip), which at grip 10
+    // is ~20% of the speed. That lag is real inertia, not an error.)
+    window.__setup({ shape: 'circle', particles: { ...still, windGrip: 40, windEvolve: 0 } });
+    for (let k = 0; k < 30; k++) V.spawnParticle(c.x + (k % 6 - 2.5) * 30, c.y + (Math.floor(k / 6) - 2) * 30, 0, { spawnSpeed: [0, 0], spawnAngle: 0, spawnCone: 0 });
+    const t0 = V.particleWindT;
+    window.__sim(1.5);
+    out.frozen = V.particleWindT === t0;
+    let err = 0, moved = 0;
+    for (const p of V.liveParticles) {
+      const f = V.windFlow(p.x, p.y);
+      err = Math.max(err, Math.hypot(p.vx - f.u, p.vy - f.v));
+      moved = Math.max(moved, Math.hypot(p.vx, p.vy));
+    }
+    out.follow = { err, moved };
+    // Change advances the wind clock at windEvolve per second
+    S.particles.windEvolve = 0.8;
+    const t1 = V.particleWindT;
+    window.__sim(1);
+    out.clock = V.particleWindT - t1;
+    // Off, or grip 0, leaves a throw exactly as it was without wind
+    const throwRun = (extra) => {
+      window.__setup({ shape: 'circle', particles: { ...still, gravityStrength: 400, friction: 0.3, ...extra } });
+      V.particleWindT = 1.5;
+      V.spawnParticle(c.x - 50, c.y, 0, { spawnSpeed: [200, 200], spawnAngle: -30, spawnCone: 0 });
+      window.__sim(3);
+      const p = V.liveParticles[0];
+      return [p.x, p.y, p.vx, p.vy];
+    };
+    const base = throwRun({ windOn: false, windSpeed: 0 });
+    out.offSame = JSON.stringify(throwRun({ windOn: false, windSpeed: 400 })) === JSON.stringify(base);
+    out.grip0Same = JSON.stringify(throwRun({ windOn: true, windGrip: 0 })) === JSON.stringify(base);
+    out.onDiffers = JSON.stringify(throwRun({ windOn: true })) !== JSON.stringify(base);
+    // Same start, same wind: 100 identical particles stay one dot (no hidden randomness)
+    window.__setup({ shape: 'circle', particles: { ...still, gravityStrength: 300, spawnSpeed: [90, 90] } });
+    V.particleWindT = 0.7;
+    V.spawnParticleBurst(c.x + 20, c.y - 20, 100, 0);
+    window.__sim(5);
+    const q0 = V.liveParticles[0];
+    out.oneDot = Math.max(...V.liveParticles.map(q => Math.hypot(q.x - q0.x, q.y - q0.y)));
+    // Scenes, old scenes, sanitize, UI, modulation registry
+    Object.assign(S.particles, { windOn: true, windSpeed: 333, windGrip: 4, windScale: 1.2, windEvolve: 0.5 });
+    const saved = V.captureScene();
+    Object.assign(S.particles, { windOn: false, windSpeed: 1, windGrip: 1, windScale: 1, windEvolve: 1 });
+    V.applySceneInstant(saved);
+    out.trip = [S.particles.windOn, S.particles.windSpeed, S.particles.windGrip, S.particles.windScale, S.particles.windEvolve,
+      document.getElementById('particlesWindSpeedNum').value, document.getElementById('particlesWindRow').style.display];
+    V.applySceneInstant(V.sanitizeScene({ particles: { attractStrength: 0 } }));
+    out.oldScene = [S.particles.windOn, S.particles.windSpeed, S.particles.windGrip, S.particles.windScale, S.particles.windEvolve,
+      document.getElementById('particlesWindRow').style.display];
+    out.bad = V.sanitizeScene({ particles: { windSpeed: 1e9, windGrip: -2, windScale: 0, windEvolve: 99 } }).particles;
+    const tog = document.getElementById('particlesWindToggle');
+    tog.click();
+    out.ui = [S.particles.windOn, document.getElementById('particlesWindRow').style.display];
+    const sl = document.getElementById('particlesWindGrip');
+    sl.value = 6; sl.dispatchEvent(new Event('input', { bubbles: true }));
+    out.ui.push(S.particles.windGrip, document.getElementById('particlesWindGripNum').value);
+    tog.click();
+    out.ui.push(S.particles.windOn);
+    out.mod = ['ptWindSpeed', 'ptWindGrip', 'ptWindScale', 'ptWindEvolve'].every(k => {
+      const m = V.MOD_PARAMS[k]; if (!m) return false;
+      const was = m.get(); m.set(0.75); const got = m.get(); m.set(was); return got === 0.75;
+    });
+    V.clearLiveParticles();
+    return out;
+  });
+  ok('wind flow is divergence-free (curl noise) and never stalls on a lattice line',
+    r.divMax < 1e-3 && r.zero === 0, JSON.stringify({ divMax: r.divMax, zero: r.zero }));
+  ok('wind speed sets the typical air speed, linearly',
+    r.rms > 150 * 0.6 && r.rms < 150 * 1.5 && Math.abs(r.lin[0] - 2) < 1e-9 && Math.abs(r.lin[1] - 2) < 1e-9,
+    JSON.stringify({ rms: r.rms, lin: r.lin }));
+  ok('at high grip particles move with the air; Change 0 freezes the pattern and 0.8 advances it 0.8/s',
+    r.frozen && r.follow.moved > 30 && r.follow.err < 0.08 * r.follow.moved && Math.abs(r.clock - 0.8) < 1e-9,
+    JSON.stringify({ follow: r.follow, frozen: r.frozen, clock: r.clock }));
+  ok('wind off, or grip 0, leaves a throw bit-for-bit unchanged; on changes it',
+    r.offSame && r.grip0Same && r.onDiffers, JSON.stringify({ off: r.offSame, grip0: r.grip0Same, on: r.onDiffers }));
+  ok('identical particles stay one dot in the wind (no per-particle randomness)', r.oneDot === 0, String(r.oneDot));
+  ok('wind settings round-trip, default off for old scenes, clamp, drive the UI and are modulation targets',
+    JSON.stringify(r.trip) === JSON.stringify([true, 333, 4, 1.2, 0.5, '333', '']) &&
+    JSON.stringify(r.oldScene) === JSON.stringify([false, 120, 1.5, 0.5, 0.2, 'none']) &&
+    r.bad.windSpeed === 600 && r.bad.windGrip === 0 && r.bad.windScale === 0.1 && r.bad.windEvolve === 2 &&
+    JSON.stringify(r.ui) === JSON.stringify([true, '', 6, '6', false]) && r.mod,
+    JSON.stringify([r.trip, r.oldScene, r.bad, r.ui, r.mod]));
+}
+
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
 
 await browser.close();

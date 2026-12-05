@@ -60,6 +60,14 @@ const REACHABILITY_EXEMPT = {
   particlesEmitMoveSizeNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
   particlesEmitMoveSides: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
   particlesEmitMoveSidesNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesWindSpeed: 'Wind sub-group: only shown when particle Wind is on (off by default)',
+  particlesWindSpeedNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
+  particlesWindGrip: 'Wind sub-group: only shown when particle Wind is on (off by default)',
+  particlesWindGripNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
+  particlesWindScale: 'Wind sub-group: only shown when particle Wind is on (off by default)',
+  particlesWindScaleNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
+  particlesWindEvolve: 'Wind sub-group: only shown when particle Wind is on (off by default)',
+  particlesWindEvolveNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
 };
 
 /** Direction A spec — the fidelity target (see the reference artifact).
