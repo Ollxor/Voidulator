@@ -327,7 +327,10 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 // Guards the inradius early-out + per-particle hit cache. Before them this
 // was 71ms of physics a frame; a regression would put the O(vertices) scan
 // back on every particle every frame. Generous threshold — this only has to
-// catch "the optimisation is gone", not measure it.
+// catch "the optimisation is gone", not measure it. Since the fixed 1/120 s
+// physics step a 60 Hz frame is two steps, so the cost per frame doubled by
+// design (measured 5.1ms → 9ms on the same machine); 16ms still sits far
+// below the ~70ms the missing optimisation costs.
 {
   const r = await page.evaluate(() => {
     __setup({ shape: 'blob', particles: { size: 4, maxCount: 3000, spawnSpread: 30, spawnCone: 360, spawnSpeed: [150, 250], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1 } });
@@ -339,8 +342,8 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     for (let i = 0; i < 60; i++) Voidulator.advanceParticles(1 / 60);
     return { verts: S.vertices.length, msPerFrame: +((performance.now() - t0) / 60).toFixed(2) };
   });
-  ok('2000 particles in a 720-point blob room cost <8ms of physics a frame',
-    r.msPerFrame < 8, `${r.msPerFrame}ms/frame over ${r.verts} boundary points`);
+  ok('2000 particles in a 720-point blob room cost <16ms of physics a frame',
+    r.msPerFrame < 16, `${r.msPerFrame}ms/frame over ${r.verts} boundary points`);
 }
 
 // ---- 12. Glow stays a glow, not a smudge stuck to each ball ----
@@ -567,9 +570,10 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     const probe = (x, y) => {
       V.clearLiveParticles();
       V.liveParticles.push({ x, y, vx: 0, vy: 0, group: 0 });
-      V.advanceParticles(1 / 60);
+      // exactly one fixed physics step, so the reading is the force at (x, y)
+      V.advanceParticles(V.PARTICLE_DT);
       const p = V.liveParticles[0];
-      return { ax: p.vx * 60, ay: p.vy * 60 };
+      return { ax: p.vx / V.PARTICLE_DT, ay: p.vy / V.PARTICLE_DT };
     };
     const a1 = probe(cx + 60, cy - 80);
     out.constMag = Math.hypot(a1.ax, a1.ay);
@@ -1018,6 +1022,82 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     r.q.spd[0] === 25 && r.q.spd[1] === 150 && r.q.shape === 'circle' && r.q3.shape === 'square', JSON.stringify(r.q) + JSON.stringify(r.q3));
   ok('a transition toward an old gravityMode scene blends toward the migrated force',
     Math.abs(r.oldMid.g - 0) < 1e-6 && Math.abs(r.oldMid.k - 200) < 1e-6 && !r.oldMid.hasMode, JSON.stringify(r.oldMid));
+}
+
+// ---- 21. Fixed physics step, interpolated draw, lifetime, one-splice trim ----
+// The physics used to take one Euler step per frame of whatever length the
+// frame was, so the same scene played out differently at 30, 60 and 144 fps.
+{
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, out = {};
+    const phys = { size: 4, maxCount: 3000, spawnSpread: 0, spawnCone: 0, gravityStrength: 600, gravityAngle: 90,
+      attractStrength: 500, attractFalloff: 'inverse', attractNorm: null, friction: 0.4, bounciness: 0.8, spawnRate: 0,
+      attractMove: 'off', emitMove: 'off', spawnSpin: 0, spin: 0, lifetime: 0, fade: 1 };
+    // Same throw at three frame rates; each run covers exactly 240 steps
+    const run = (dt, frames) => {
+      window.__setup({ shape: 'circle', particles: phys });
+      const c = window.__center();
+      V.spawnParticle(c.x - 60, c.y - 40, 0, { spawnSpeed: [220, 220], spawnAngle: 20, spawnCone: 0 });
+      for (let i = 0; i < frames; i++) V.advanceParticles(dt);
+      const p = V.liveParticles[0];
+      return { x: p.x, y: p.y, vx: p.vx, vy: p.vy };
+    };
+    const a = run(1 / 60, 120), b = run(1 / 30, 60), c = run(1 / 144, 289);
+    out.fps = { a, b, c, d30: Math.hypot(a.x - b.x, a.y - b.y), d144: Math.hypot(a.x - c.x, a.y - c.y) };
+    out.moved = Math.hypot(a.vx, a.vy) > 1;
+    // A half step runs no physics; the draw sits halfway between steps
+    window.__setup({ shape: 'circle', particles: phys });
+    const ctr = window.__center();
+    V.spawnParticle(ctr.x, ctr.y, 0, { spawnSpeed: [100, 100], spawnAngle: 0, spawnCone: 0 });
+    V.advanceParticles(V.PARTICLE_DT);
+    const p = V.liveParticles[0], x1 = p.x;
+    V.advanceParticles(V.PARTICLE_DT / 2);
+    out.half = { same: p.x === x1, alpha: V.particleStepAlpha(), ox: p.ox, x: p.x };
+    // Lifetime 1 s with a 0.5 s fade
+    window.__setup({ shape: 'circle', particles: { ...phys, gravityStrength: 0, attractStrength: 0, lifetime: 1, fade: 0.5 } });
+    V.spawnParticleBurst(ctr.x, ctr.y, 10, 0);
+    window.__sim(0.5);
+    out.life = { at05: V.liveParticles.length, a05: V.particleLifeAlpha(V.liveParticles[0]) };
+    window.__sim(0.25);
+    out.life.at075 = V.liveParticles.length; out.life.a075 = V.particleLifeAlpha(V.liveParticles[0]);
+    window.__sim(0.25);
+    out.life.at1 = V.liveParticles.length;
+    S.particles.lifetime = 0;
+    V.spawnParticleBurst(ctr.x, ctr.y, 10, 0);
+    window.__sim(10);
+    out.life.forever = V.liveParticles.length; out.life.aForever = V.particleLifeAlpha(V.liveParticles[0]);
+    // A burst into a full pool keeps the newest, in order
+    window.__setup({ shape: 'circle', particles: { ...phys, maxCount: 50 } });
+    V.spawnParticleBurst(ctr.x, ctr.y, 150, 0);
+    V.spawnParticleBurst(ctr.x, ctr.y, 50, 1);
+    out.trim = { n: V.liveParticles.length, allNew: V.liveParticles.every(q => q.group === 1) };
+    // Scenes, old scenes, sanitize, UI
+    Object.assign(S.particles, { lifetime: 7.5, fade: 2 });
+    const saved = V.captureScene();
+    Object.assign(S.particles, { lifetime: 0, fade: 1 });
+    V.applySceneInstant(saved);
+    out.trip = [S.particles.lifetime, S.particles.fade, document.getElementById('particlesLifetimeNum').value];
+    V.applySceneInstant(V.sanitizeScene({ particles: { attractStrength: 0 } }));
+    out.oldScene = [S.particles.lifetime, S.particles.fade];
+    out.bad = V.sanitizeScene({ particles: { lifetime: 1e9, fade: -3 } }).particles;
+    const sl = document.getElementById('particlesLifetime');
+    sl.value = 4; sl.dispatchEvent(new Event('input', { bubbles: true }));
+    out.ui = S.particles.lifetime;
+    S.particles.lifetime = 0;
+    V.clearLiveParticles();
+    return out;
+  });
+  ok('the same throw lands in the same place at 30, 60 and 144 fps (fixed physics step)',
+    r.moved && r.fps.d30 < 1e-9 && r.fps.d144 < 1e-9, JSON.stringify({ d30: r.fps.d30, d144: r.fps.d144 }));
+  ok('a frame shorter than a step runs no physics, and the draw interpolates halfway',
+    r.half.same && Math.abs(r.half.alpha - 0.5) < 1e-9 && r.half.ox < r.half.x, JSON.stringify(r.half));
+  ok('Lifetime removes particles on time and Fade out dims them over its last seconds; 0 keeps them forever',
+    r.life.at05 === 10 && r.life.a05 > 0.999999 && r.life.at075 === 10 && Math.abs(r.life.a075 - 0.5) < 0.02 &&
+    r.life.at1 === 0 && r.life.forever === 10 && r.life.aForever === 1, JSON.stringify(r.life));
+  ok('a burst into a full pool keeps the newest particles', r.trim.n === 50 && r.trim.allNew, JSON.stringify(r.trim));
+  ok('lifetime and fade round-trip, default for old scenes, and are clamped',
+    r.trip[0] === 7.5 && r.trip[1] === 2 && r.trip[2] === '7.5' && r.oldScene[0] === 0 && r.oldScene[1] === 1 &&
+    r.bad.lifetime === 60 && r.bad.fade === 0 && r.ui === 4, JSON.stringify([r.trip, r.oldScene, r.bad, r.ui]));
 }
 
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));

@@ -3020,7 +3020,18 @@
             <input id="particlesMaxCount" type="range" min="20" max="3000" step="10" value="600">
             <input id="particlesMaxCountNum" type="number" min="20" max="3000" step="10" value="600">
           </div>
+          <label class="clickable" data-reset="particlesLifetime" data-i18n="particlesLifetime">Lifetime</label>
+          <div class="ctrl-row">
+            <input id="particlesLifetime" type="range" min="0" max="60" step="0.1" value="0">
+            <input id="particlesLifetimeNum" type="number" min="0" max="60" step="0.1" value="0">
+          </div>
+          <label class="clickable" data-reset="particlesFade" data-i18n="particlesFade">Fade out</label>
+          <div class="ctrl-row">
+            <input id="particlesFade" type="range" min="0" max="10" step="0.1" value="1">
+            <input id="particlesFadeNum" type="number" min="0" max="10" step="0.1" value="1">
+          </div>
         </div>
+        <div class="hint" data-i18n="hintParticlesLifetime">Lifetime is how many seconds each particle lives; 0 keeps them forever. Fade out is how long they take to dim away at the end of it.</div>
 
         <div class="subgrid" style="margin-top:8px;">
           <label class="clickable" data-reset="particlesGravityStrength" data-i18n="particlesGravity">Gravity</label>
@@ -4077,6 +4088,8 @@
       shape: 'circle',    // circle | triangle | square | pentagon | hexagon — same vocabulary as widthWave/room shape. Single global shape for now (v1) — per-colour-group shape was considered and deliberately deferred.
       size: 6,             // px radius
       maxCount: 600,        // live pool cap; oldest evicted first past this, same policy as liveRings
+      lifetime: 0,          // s each particle lives, 0 = forever
+      fade: 1,              // s of fade-out at the end of the lifetime
       // Gravity is two continuous forces that add up (replaced the
       // off/down/up/centerIn/centerOut gravityMode enum, which
       // migrateParticleGravity() converts):
@@ -5053,6 +5066,9 @@
     // Particles
     ['particles.enabled', false, 'end'], ['particles.shape', 'circle', 'mid'], ['particles.size', 6, 'lerp', 0.5, 24],
     ['particles.maxCount', 600, 'end', 20, 3000, true],
+    // lifetime snaps: a blend from 0 (forever) would pass through tiny
+    // lifetimes and kill the whole room mid-transition.
+    ['particles.lifetime', 0, 'end', 0, 60], ['particles.fade', 1, 'lerp', 0, 10],
     ['particles.gravityStrength', 500, 'lerp', 0, 2000], ['particles.gravityAngle', 90, 'angle', 0, 360],
     ['particles.attractStrength', 0, 'lerp', -2000, 2000], ['particles.attractFalloff', 'inverse', 'mid'],
     ['particles.attractMove', 'off', 'mid'], ['particles.attractMoveRate', 0.2, 'lerp', -1, 1],
@@ -8368,7 +8384,7 @@ void main() {
   function spawnParticle(x, y, group, launch) {
     const P = S.particles;
     const L = launch || P; // { spawnSpeed, spawnAngle, spawnCone }
-    if (liveParticles.length >= P.maxCount) liveParticles.shift();
+    // (no eviction here: callers trim once with trimLiveParticles())
     // sqrt() makes the jitter uniform over the disc's AREA — without it the
     // samples pile up near the centre, so a wide spread would still look
     // like a dense core with a thin halo rather than an even cloud.
@@ -8383,7 +8399,9 @@ void main() {
     liveParticles.push({
       x: x + Math.cos(ja) * jr, y: y + Math.sin(ja) * jr,
       vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
-      group: group ?? P.activeGroup
+      group: group ?? P.activeGroup,
+      // all fields up front, so every particle has the same object shape
+      ox: undefined, oy: undefined, age: 0, hd: null
     });
   }
 
@@ -8393,6 +8411,7 @@ void main() {
   // a burst rather than being the one path with no spread at all.
   function spawnParticleBurst(x, y, count, group) {
     for (let i = 0; i < count; i++) spawnParticle(x, y, group);
+    trimLiveParticles();
   }
 
   // What a click in the room and the Drop button release. With Launch off
@@ -8405,21 +8424,60 @@ void main() {
       ? { spawnSpeed: P.dropSpeed, spawnAngle: P.dropAngle + aimDeg, spawnCone: P.dropCone }
       : DROP_AT_REST;
     for (let i = 0; i < P.burstCount; i++) spawnParticle(x, y, undefined, launch);
+    trimLiveParticles();
   }
 
-  function clearLiveParticles() { liveParticles = []; }
+  function clearLiveParticles() { liveParticles = []; particleStepAcc = 0; }
+
+  // Oldest first, one splice per call. spawnParticle() only pushes, so a
+  // burst of 200 into a full pool costs one memmove here instead of 200
+  // shift()s, each of which moved the whole array.
+  function trimLiveParticles() {
+    if (liveParticles.length > S.particles.maxCount) {
+      liveParticles.splice(0, liveParticles.length - S.particles.maxCount);
+    }
+  }
+
+  // The physics runs on a FIXED step, not on whatever the frame's dt was.
+  // With a variable step the same scene played out differently at 30, 60
+  // and 144 fps (an Euler step is only an approximation, and how far off
+  // it is depends on the step), and the inverse-square attractor needed
+  // heavy softening so one long frame couldn't fling a particle passing
+  // the centre. advanceParticles() banks the frame's time and runs as many
+  // whole steps as fit; the remainder carries over to the next frame, and
+  // the draw interpolates between the last two steps by that remainder
+  // (particleStepAlpha()), so motion stays smooth when the display rate
+  // and the step rate don't divide evenly. 1/120 s: two steps per 60 Hz
+  // frame, exact in binary, so advanceParticles(1/60) is exactly 2 steps.
+  const PARTICLE_DT = 1 / 120;
+  const PARTICLE_MAX_STEPS = 12;  // 0.1 s; a longer hitch is dropped, not replayed in a burst
+  let particleStepAcc = 0;
+  function particleStepAlpha() { return clamp(particleStepAcc / PARTICLE_DT, 0, 1); }
 
   function advanceParticles(dtSec) {
     if (!S.particles.enabled) return;
+    particleStepAcc += Math.max(0, dtSec || 0);
+    let steps = 0;
+    while (particleStepAcc >= PARTICLE_DT && steps < PARTICLE_MAX_STEPS) {
+      particleStepAcc -= PARTICLE_DT;
+      stepParticlesFixed(PARTICLE_DT);
+      steps++;
+    }
+    if (steps === PARTICLE_MAX_STEPS && particleStepAcc >= PARTICLE_DT) particleStepAcc = 0;
+    // A frame shorter than one step (above 120 Hz, or a 0-dt call after a
+    // slider moved the formation) runs no step, but the markers and the
+    // attractor must still follow the settings this frame.
+    if (!steps) { updateParticleEmitters(); updateParticleAttractor(); }
+  }
+
+  function stepParticlesFixed(dtSec) {
     stepParticleMovers(dtSec);
     updateParticleEmitters();
     updateParticleAttractor();
     // "Max particles" used to be enforced only at spawn time, so lowering it
     // with a big pool already in flight did nothing at all until the next
     // particle happened to be born. Trim here too, oldest first, same policy.
-    if (liveParticles.length > S.particles.maxCount) {
-      liveParticles.splice(0, liveParticles.length - S.particles.maxCount);
-    }
+    trimLiveParticles();
     if (S.particles.spawnRate > 0) {
       particleSpawnClock += S.particles.spawnRate * dtSec;
       const P = S.particles, n = particleEmitters.length;
@@ -8437,8 +8495,31 @@ void main() {
         spawnParticle(src.x, src.y, undefined, launch);
       }
       if (!n) particleSpawnClock = 0;
+      trimLiveParticles();
     }
-    for (const p of liveParticles) advanceParticle(p, dtSec);
+    // Lifetime: 0 means forever. Every particle ages at the same rate, so
+    // this adds no per-particle randomness (see spawnParticle()).
+    const life = S.particles.lifetime > 0 ? S.particles.lifetime : 0;
+    let w = 0;
+    for (let i = 0; i < liveParticles.length; i++) {
+      const p = liveParticles[i];
+      p.ox = p.x; p.oy = p.y;  // start of this step, for the draw's interpolation
+      advanceParticle(p, dtSec);
+      p.age = (p.age || 0) + dtSec;
+      if (life && p.age >= life - 1e-9) continue;  // (120 × 1/120 sums to just under 1)
+      liveParticles[w++] = p;
+    }
+    liveParticles.length = w;
+  }
+
+  // 0..1 brightness from age: full until the last `fade` seconds of the
+  // lifetime, then a straight ramp to 0 at the moment it is removed.
+  function particleLifeAlpha(p) {
+    const life = S.particles.lifetime;
+    if (!(life > 0)) return 1;
+    const left = life - (p.age || 0);
+    const fade = Math.min(Math.max(0, S.particles.fade), life);
+    return fade > 0 ? clamp(left / fade, 0, 1) : 1;
   }
 
   // Plain quad writer for ring segments — t is the expansion distance so the
@@ -9406,11 +9487,15 @@ void main() {
       particleAlphaScale = 1;
     }
     particleVertReserve(liveParticles.length * 6);
+    // Drawn between the last two fixed physics steps (see PARTICLE_DT).
+    const ia = particleStepAlpha();
     for (const p of liveParticles) {
       const c = lut[p.group % lut.length];
-      particleVertBuf[particleVertCount++] = p.x; particleVertBuf[particleVertCount++] = p.y;
+      const ox = p.ox === undefined ? p.x : p.ox, oy = p.oy === undefined ? p.y : p.oy;
+      particleVertBuf[particleVertCount++] = ox + (p.x - ox) * ia;
+      particleVertBuf[particleVertCount++] = oy + (p.y - oy) * ia;
       particleVertBuf[particleVertCount++] = c[0]; particleVertBuf[particleVertCount++] = c[1]; particleVertBuf[particleVertCount++] = c[2];
-      particleVertBuf[particleVertCount++] = 1;
+      particleVertBuf[particleVertCount++] = particleLifeAlpha(p);
     }
 
     ensureBloomTargets();
@@ -11591,6 +11676,8 @@ void main() {
     ['particlesEmitMoveSides', 'emitMoveSides', 2, 12, true],
     ['particlesSpawnSpin', 'spawnSpin', -360, 360],
     ['particlesSpin', 'spin', -180, 180],
+    ['particlesLifetime', 'lifetime', 0, 60],
+    ['particlesFade', 'fade', 0, 10],
   ].map(([id, key, min, max, int]) => ({ key, min, max, int, el: _el(id), num: _el(id + 'Num') }));
   for (const pr of PARTICLE_PAIRS) {
     const set = (from, to) => {
@@ -14400,6 +14487,9 @@ void main() {
       shapeHexagon: 'Hexagon',
       particlesSize: 'Size',
       particlesMaxCount: 'Max particles',
+      particlesLifetime: 'Lifetime',
+      particlesFade: 'Fade out',
+      hintParticlesLifetime: 'Lifetime is how many seconds each particle lives; 0 keeps them forever. Fade out is how long they take to dim away at the end of it.',
       particlesGravity: 'Gravity',
       particlesGravityAngle: "Gravity direction",
       particlesAttract: "Attractor",
@@ -14748,6 +14838,9 @@ void main() {
       shapeHexagon: 'Hexágono',
       particlesSize: 'Tamaño',
       particlesMaxCount: 'Máx. partículas',
+      particlesLifetime: 'Vida',
+      particlesFade: 'Desvanecer',
+      hintParticlesLifetime: 'Vida es cuántos segundos vive cada partícula; 0 las mantiene para siempre. Desvanecer es cuánto tardan en apagarse al final.',
       particlesGravity: 'Gravedad',
       particlesGravityAngle: "Dirección de la gravedad",
       particlesAttract: "Atractor",
@@ -15096,6 +15189,9 @@ void main() {
       shapeHexagon: 'Hexágono',
       particlesSize: 'Tamanho',
       particlesMaxCount: 'Máx. de partículas',
+      particlesLifetime: 'Vida',
+      particlesFade: 'Desvanecer',
+      hintParticlesLifetime: 'Vida é quantos segundos cada partícula vive; 0 mantém-nas para sempre. Desvanecer é quanto tempo levam a apagar-se no fim.',
       particlesGravity: 'Gravidade',
       particlesGravityAngle: "Direção da gravidade",
       particlesAttract: "Atrator",
@@ -15444,6 +15540,9 @@ void main() {
       shapeHexagon: 'Hexagone',
       particlesSize: 'Taille',
       particlesMaxCount: 'Particules max.',
+      particlesLifetime: 'Durée de vie',
+      particlesFade: 'Fondu',
+      hintParticlesLifetime: 'La durée de vie est le nombre de secondes que vit chaque particule ; 0 les garde pour toujours. Le fondu est le temps qu’elles mettent à s’éteindre à la fin.',
       particlesGravity: 'Gravité',
       particlesGravityAngle: "Direction de la gravité",
       particlesAttract: "Attracteur",
@@ -16197,6 +16296,8 @@ void main() {
     // Particles
     particlesSize: () => FACTORY.particles.size,
     particlesMaxCount: () => FACTORY.particles.maxCount,
+    particlesLifetime: () => FACTORY.particles.lifetime,
+    particlesFade: () => FACTORY.particles.fade,
     particlesGravityStrength: () => FACTORY.particles.gravityStrength,
     particlesBounciness: () => FACTORY.particles.bounciness,
     particlesFriction: () => FACTORY.particles.friction,
@@ -16833,6 +16934,7 @@ void main() {
       renderModRoutes, syncBeatUI, onMidiMessage, renderMidiBindings,
       activateRings, syncRingsUI,
       spawnParticle, spawnParticleBurst, dropParticleBurst, clearLiveParticles, advanceParticles, particleWallHit, computePath,
+      particleStepAlpha, particleLifeAlpha, PARTICLE_DT,
       get liveParticles() { return liveParticles; },
       // Mover positions this frame (px): the attractor and spawn point after
       // the mover's offset, and the placed ("home") points they move around
