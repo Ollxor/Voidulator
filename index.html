@@ -3023,24 +3023,35 @@
         </div>
 
         <div class="subgrid" style="margin-top:8px;">
-          <label data-i18n="particlesGravity">Gravity</label>
-          <select id="particlesGravity">
-            <option value="off" data-i18n="particlesGravityOff">Off</option>
-            <option value="down" data-i18n="particlesGravityDown">Down</option>
-            <option value="up" data-i18n="particlesGravityUp">Up</option>
-            <option value="centerIn" data-i18n="particlesGravityIn">Toward centre</option>
-            <option value="centerOut" data-i18n="particlesGravityOut">Away from centre</option>
-          </select>
-          <label class="clickable" data-reset="particlesGravityStrength" data-i18n="particlesGravityStrength">Gravity strength</label>
+          <label class="clickable" data-reset="particlesGravityStrength" data-i18n="particlesGravity">Gravity</label>
           <div class="ctrl-row">
             <input id="particlesGravityStrength" type="range" min="0" max="2000" step="10" value="500">
             <input id="particlesGravityStrengthNum" type="number" min="0" max="2000" step="10" value="500">
           </div>
+          <label class="clickable" data-reset="particlesGravityAngle" data-i18n="particlesGravityAngle">Gravity direction</label>
+          <div class="ctrl-row">
+            <input id="particlesGravityAngle" type="range" min="0" max="360" step="1" value="90">
+            <input id="particlesGravityAngleNum" type="number" min="0" max="360" step="1" value="90">
+          </div>
+          <label class="clickable" data-reset="particlesAttract" data-i18n="particlesAttract">Attractor</label>
+          <div class="ctrl-row">
+            <input id="particlesAttract" type="range" min="-2000" max="2000" step="10" value="0">
+            <input id="particlesAttractNum" type="number" min="-2000" max="2000" step="10" value="0">
+          </div>
+          <label data-i18n="particlesFalloff">Falloff</label>
+          <select id="particlesFalloff">
+            <option value="constant" data-i18n="particlesFalloffConstant">Even</option>
+            <option value="spring" data-i18n="particlesFalloffSpring">Spring</option>
+            <option value="inverse" data-i18n="particlesFalloffInverse">Orbit (1/r²)</option>
+          </select>
+          <label data-i18n="particlesAttractPos">Attractor position</label>
+          <button class="btn" id="particlesAttractCenterBtn" data-i18n="particlesAttractCenter">Centre</button>
           <label class="clickable" data-reset="particlesBounciness" data-i18n="particlesBounciness">Bounciness</label>
           <input id="particlesBounciness" type="range" min="0" max="1" step="0.01" value="0.8">
           <label class="clickable" data-reset="particlesFriction" data-i18n="particlesFriction">Friction</label>
           <input id="particlesFriction" type="range" min="0" max="3" step="0.01" value="0.15">
         </div>
+        <div class="hint" data-i18n="hintParticlesGravity">Gravity pulls everything one way (90° is down). The attractor pulls toward the gold ring in the room, or pushes away when negative; drag the ring to move it. Even pulls equally everywhere, Spring pulls harder the further away a particle is, Orbit pulls harder up close, so a sideways throw ends up circling it.</div>
 
         <div class="subgrid" style="margin-top:8px;">
           <label class="clickable" data-reset="particlesSpawnRate" data-i18n="particlesSpawnRate">Continuous spawn</label>
@@ -3802,6 +3813,7 @@
     draggingIdx: -1,
     fieldDraggingIdx: -1,
     particleDraggingIdx: -1,
+    attractDragging: false, // dragging the Particles attractor ring
     // Emitter cluster: arrange the beam emitters as a regular polygon
     // (2 = line, 3 = triangle, 4 = square…) with manual rotation + auto spin
     emitterGeo: true,        // geometric alignment / drag-follow on
@@ -3977,8 +3989,14 @@
       shape: 'circle',    // circle | triangle | square | pentagon | hexagon — same vocabulary as widthWave/room shape. Single global shape for now (v1) — per-colour-group shape was considered and deliberately deferred.
       size: 6,             // px radius
       maxCount: 600,        // live pool cap; oldest evicted first past this, same policy as liveRings
-      gravityMode: 'down',  // off | down | up | centerIn | centerOut — a live selectable knob, not a one-time design decision
-      gravityStrength: 500, // px/s^2
+      // Gravity is two continuous forces that add up (replaced the
+      // off/down/up/centerIn/centerOut gravityMode enum, which
+      // readParticleGravity() migrates):
+      gravityStrength: 500, // px/s^2, a uniform pull in one direction (0 = none)
+      gravityAngle: 90,     // deg, same convention as spawnAngle (0 = +x, 90 = down)
+      attractStrength: 0,   // px/s^2 toward attractNorm, signed (negative pushes away); see particleGravity() for what it means per falloff
+      attractFalloff: 'inverse', // constant | spring | inverse (softened 1/r^2, orbits)
+      attractNorm: null,    // {nx, ny} room-normalized like emittersNorm, or null = the room's own centre (follows the room as it changes)
       bounciness: 0.8,      // velocity fraction kept per wall bounce (0 = sticks, 1 = perfectly elastic)
       friction: 0.15,       // per-second exponential velocity damping (air drag)
       spawnRate: 0,         // continuous spawn, particles/sec (0 = off)
@@ -4764,6 +4782,32 @@
     if (trailsSrc.wallMode === 'off' || trailsSrc.wallMode === 'clip' || trailsSrc.wallMode === 'reflect') return trailsSrc.wallMode;
     return trailsSrc.containWalls ? 'clip' : 'off';
   }
+  // Particles gravity used to be one enum, gravityMode (off/down/up/
+  // centerIn/centerOut), plus gravityStrength. It is now a direction
+  // (gravityStrength + gravityAngle) plus a point attractor. A scene saved
+  // before that has gravityMode and no gravityAngle; loadSceneData() has
+  // already set the table defaults, so convert the old enum on top of them.
+  // centerIn/out become a centre attractor with the 'constant' falloff,
+  // which is exactly the old force (same magnitude, toward/away from the
+  // room centre). Runs after the table loop, and drops gravityMode from S
+  // so captureScene() never writes it back out.
+  function readParticleGravity(src) {
+    const P = S.particles;
+    delete P.gravityMode;
+    if (!src || src.gravityAngle !== undefined || typeof src.gravityMode !== 'string') return;
+    const g = P.gravityStrength;
+    switch (src.gravityMode) {
+      case 'off': P.gravityStrength = 0; break;
+      case 'up': P.gravityAngle = 270; break;
+      case 'centerIn': case 'centerOut':
+        P.gravityStrength = 0;
+        P.attractStrength = src.gravityMode === 'centerIn' ? g : -g;
+        P.attractFalloff = 'constant';
+        P.attractNorm = null;
+        break;
+      default: P.gravityAngle = 90; // 'down'
+    }
+  }
   // Interpolate between two saved segment configs for scene transitions. Same
   // item count → per-field lerp; different counts → snap at the halfway point.
   function lerpSegments(from, to, t) {
@@ -4875,8 +4919,10 @@
     ['field.radialDuty', 0.5, 'end'],
     // Particles
     ['particles.enabled', false, 'end'], ['particles.shape', 'circle', 'end'], ['particles.size', 6, 'end', 0.5, 24],
-    ['particles.maxCount', 600, 'end', 20, 3000, true], ['particles.gravityMode', 'down', 'end'],
-    ['particles.gravityStrength', 500, 'end'], ['particles.bounciness', 0.8, 'end'], ['particles.friction', 0.15, 'end'],
+    ['particles.maxCount', 600, 'end', 20, 3000, true],
+    ['particles.gravityStrength', 500, 'end', 0, 2000], ['particles.gravityAngle', 90, 'end', 0, 360],
+    ['particles.attractStrength', 0, 'end', -2000, 2000], ['particles.attractFalloff', 'inverse', 'end'],
+    ['particles.bounciness', 0.8, 'end'], ['particles.friction', 0.15, 'end'],
     ['particles.spawnRate', 0, 'end', 0, 200], ['particles.spawnSpeed', [60, 160], 'end'],
     ['particles.spawnSpread', 3, 'end'], ['particles.spawnAngle', 0, 'end'], ['particles.spawnCone', 360, 'end'],
     ['particles.dropLaunch', false, 'end'], ['particles.dropSpeed', [60, 160], 'end'],
@@ -4958,6 +5004,15 @@
         arr[i] = { ...e, nx: isFinite(nx) ? clamp(nx, -1, 2) : 0.5, ny: isFinite(ny) ? clamp(ny, -1, 2) : 0.5 };
       }
     }
+    // The attractor position is one optional {nx, ny} (null = room centre)
+    if (out.particles && out.particles.attractNorm != null) {
+      const a = out.particles.attractNorm;
+      const nx = Number(a?.nx), ny = Number(a?.ny);
+      out.particles.attractNorm = isFinite(nx) && isFinite(ny) ? { nx: clamp(nx, -1, 2), ny: clamp(ny, -1, 2) } : null;
+    }
+    if (out.particles && !['constant', 'spring', 'inverse'].includes(out.particles.attractFalloff ?? 'inverse')) {
+      out.particles.attractFalloff = 'inverse';
+    }
     if (out.polygonType !== undefined && !SCENE_POLYGON_TYPES.includes(out.polygonType)) out.polygonType = 'circle';
     return out;
   }
@@ -5025,6 +5080,9 @@
       ? scene.particles.palette.map(c => ({ ...c })) : [{ h: 0, s: 80, l: 55 }];
     S.particles.emittersNorm = Array.isArray(scene.particles?.emittersNorm) && scene.particles.emittersNorm.length
       ? JSON.parse(JSON.stringify(scene.particles.emittersNorm)) : [{ nx: 0.5, ny: 0.72 }];
+    const an = scene.particles?.attractNorm;
+    S.particles.attractNorm = an && typeof an === 'object' ? { nx: an.nx, ny: an.ny } : null;
+    readParticleGravity(scene.particles);
 
     S.motion.time = 0;
 
@@ -7855,21 +7913,58 @@ void main() {
     return { point: hit.point, t: hit.t, normal };
   }
 
+  // Where the attractor is this frame, in px. attractNorm null = the room's
+  // own centre (the cached one, same point the old centerIn mode used).
+  // Set once per frame by updateParticleAttractor(), not per particle:
+  // normToRoomPx() scans the room bounds.
+  let particleAttractX = 0, particleAttractY = 0;
+  function updateParticleAttractor() {
+    const an = S.particles.attractNorm;
+    if (an) {
+      const p = normToRoomPx([an])[0];
+      particleAttractX = p.x; particleAttractY = p.y;
+    } else {
+      ensureRoomInradius();
+      particleAttractX = roomInCx; particleAttractY = roomInCy;
+    }
+  }
+
+  // Two forces that add up: a uniform pull (gravityStrength toward
+  // gravityAngle) and a point attractor. attractStrength is the pull in
+  // px/s^2 at a reference distance r0 = half the room's inradius, for every
+  // falloff, so switching falloff keeps roughly the same feel there:
+  //   constant: the same pull at any distance (= the old centerIn/out)
+  //   spring:   grows with distance, k * d / r0 (harmonic: ellipses)
+  //   inverse:  k * r0^2 / (d^2 + s^2), softened inverse-square with
+  //             s = r0 / 4 (Plummer). Real orbits; the softening keeps the
+  //             pull finite at the centre, so a particle falling straight
+  //             through it is not flung out at absurd speed by one
+  //             per-frame step.
+  // Pure function of position: no per-particle randomness (see the spawn
+  // similarity invariant in particles.md).
   function particleGravity(p) {
-    const g = S.particles.gravityStrength;
-    const mode = S.particles.gravityMode;
-    if (mode === 'off' || !g) return { ax: 0, ay: 0 };
-    if (mode === 'down') return { ax: 0, ay: g };
-    if (mode === 'up') return { ax: 0, ay: -g };
-    // centerIn / centerOut: pull toward or push away from the room's own
-    // centre. Reads the cached centre rather than calling roomCenter()
-    // directly — that runs centroid(S.vertices) and allocates, and this is
-    // per particle per frame. advanceParticle() calls ensureRoomInradius()
-    // before it reaches here, so the cache is always current.
-    const dx = roomInCx - p.x, dy = roomInCy - p.y;
-    const m = Math.hypot(dx, dy) || 1;
-    const sign = mode === 'centerIn' ? 1 : -1;
-    return { ax: (dx / m) * g * sign, ay: (dy / m) * g * sign };
+    const P = S.particles;
+    let ax = 0, ay = 0;
+    const g = P.gravityStrength;
+    if (g) {
+      const a = P.gravityAngle * Math.PI / 180;
+      ax = Math.cos(a) * g; ay = Math.sin(a) * g;
+    }
+    const k = P.attractStrength;
+    if (k) {
+      const dx = particleAttractX - p.x, dy = particleAttractY - p.y;
+      const d2 = dx * dx + dy * dy;
+      const d = Math.sqrt(d2);
+      if (d > 0) {
+        const r0 = Math.max(1, roomInradius * 0.5);
+        let m; // pull magnitude along the unit vector (dx, dy) / d
+        if (P.attractFalloff === 'constant') m = k;
+        else if (P.attractFalloff === 'spring') m = k * d / r0;
+        else { const s = r0 * 0.25; m = k * r0 * r0 * d / Math.pow(d2 + s * s, 1.5); }
+        ax += (dx / d) * m; ay += (dy / d) * m;
+      }
+    }
+    return { ax, ay };
   }
 
   // One physics step for one particle. Sub-steps its own move (up to 4 wall
@@ -8109,6 +8204,7 @@ void main() {
   function advanceParticles(dtSec) {
     if (!S.particles.enabled) return;
     updateParticleEmitters();
+    updateParticleAttractor();
     // "Max particles" used to be enforced only at spawn time, so lowering it
     // with a big pool already in flight did nothing at all until the next
     // particle happened to be born. Trim here too, oldest first, same policy.
@@ -10059,6 +10155,20 @@ void main() {
         octx.fillStyle = '#9fff4f';
         octx.beginPath(); octx.arc(e.x, e.y, 5, 0, Math.PI * 2); octx.fill();
       }
+      // Attractor: a gold ring, only while it pulls or pushes. A dot in the
+      // middle when it pulls, a bar across it when it pushes.
+      if (S.particles.attractStrength) {
+        updateParticleAttractor();
+        const ax = particleAttractX, ay = particleAttractY;
+        for (const [col, lw] of [['#0a0b0e', 4.5], ['#ffc83d', 2]]) {
+          octx.strokeStyle = col; octx.lineWidth = lw;
+          octx.beginPath(); octx.arc(ax, ay, 8, 0, Math.PI * 2); octx.stroke();
+          octx.beginPath();
+          if (S.particles.attractStrength > 0) octx.arc(ax, ay, 1.5, 0, Math.PI * 2);
+          else { octx.moveTo(ax - 4, ay); octx.lineTo(ax + 4, ay); }
+          octx.stroke();
+        }
+      }
     }
   }
 
@@ -10097,7 +10207,14 @@ void main() {
         if (d < best) { best = d; particleIdx = i; idx = -1; ringIdx = -1; fieldIdx = -1; }
       }
     }
-    if (particleIdx >= 0) { S.particleDraggingIdx = particleIdx; ovCanvas.setPointerCapture(e.pointerId); }
+    let attractHit = false;
+    if (S.particles.enabled && S.particles.attractStrength) {
+      updateParticleAttractor();
+      const d = Math.hypot(x - particleAttractX, y - particleAttractY);
+      if (d < best) { best = d; attractHit = true; particleIdx = -1; idx = -1; ringIdx = -1; fieldIdx = -1; }
+    }
+    if (attractHit) { S.attractDragging = true; ovCanvas.setPointerCapture(e.pointerId); }
+    else if (particleIdx >= 0) { S.particleDraggingIdx = particleIdx; ovCanvas.setPointerCapture(e.pointerId); }
     else if (fieldIdx >= 0) { S.fieldDraggingIdx = fieldIdx; fieldLastMoved = fieldIdx; ovCanvas.setPointerCapture(e.pointerId); }
     else if (ringIdx >= 0) { S.ringDraggingIdx = ringIdx; ovCanvas.setPointerCapture(e.pointerId); }
     else if (idx >= 0) { S.draggingIdx = idx; ovCanvas.setPointerCapture(e.pointerId); }
@@ -10115,10 +10232,16 @@ void main() {
   });
 
   ovCanvas.addEventListener('pointermove', (e) => {
-    if (S.draggingIdx < 0 && S.ringDraggingIdx < 0 && S.fieldDraggingIdx < 0 && S.particleDraggingIdx < 0) return;
+    if (S.draggingIdx < 0 && S.ringDraggingIdx < 0 && S.fieldDraggingIdx < 0 && S.particleDraggingIdx < 0 && !S.attractDragging) return;
     const r = ovCanvas.getBoundingClientRect();
     const newX = e.clientX - r.left, newY = e.clientY - r.top;
     const newPos = { x: newX, y: newY };
+    if (S.attractDragging) {
+      const a = [null];
+      writeNormFromPx(a, 0, newPos);
+      S.particles.attractNorm = a[0];
+      return;
+    }
     if (S.particleDraggingIdx >= 0) {
       writeNormFromPx(S.particles.emittersNorm, S.particleDraggingIdx, newPos);
       return;
@@ -10152,11 +10275,12 @@ void main() {
 
   // Use window to catch pointer release anywhere (fixes sticky dragging)
   window.addEventListener('pointerup', () => {
-    const wasDragging = S.draggingIdx >= 0 || S.ringDraggingIdx >= 0 || S.fieldDraggingIdx >= 0 || S.particleDraggingIdx >= 0;
+    const wasDragging = S.draggingIdx >= 0 || S.ringDraggingIdx >= 0 || S.fieldDraggingIdx >= 0 || S.particleDraggingIdx >= 0 || S.attractDragging;
     S.draggingIdx = -1;
     S.ringDraggingIdx = -1;
     S.fieldDraggingIdx = -1;
     S.particleDraggingIdx = -1;
+    S.attractDragging = false;
     if (wasDragging) requestAutosave();
   });
   window.addEventListener('pointercancel', () => {
@@ -10164,6 +10288,7 @@ void main() {
     S.ringDraggingIdx = -1;
     S.fieldDraggingIdx = -1;
     S.particleDraggingIdx = -1;
+    S.attractDragging = false;
   });
 
   // Double-tap on stage to toggle fullscreen (but not when dragging the emitter)
@@ -11176,7 +11301,10 @@ void main() {
   const particlesShapeEl = _el('particlesShape');
   const particlesSizeEl = _el('particlesSize'), particlesSizeNumEl = _el('particlesSizeNum');
   const particlesMaxCountEl = _el('particlesMaxCount'), particlesMaxCountNumEl = _el('particlesMaxCountNum');
-  const particlesGravityEl = _el('particlesGravity');
+  const particlesGravityAngleEl = _el('particlesGravityAngle'), particlesGravityAngleNumEl = _el('particlesGravityAngleNum');
+  const particlesAttractEl = _el('particlesAttract'), particlesAttractNumEl = _el('particlesAttractNum');
+  const particlesFalloffEl = _el('particlesFalloff');
+  const particlesAttractCenterBtn = _el('particlesAttractCenterBtn');
   const particlesGravityStrengthEl = _el('particlesGravityStrength'), particlesGravityStrengthNumEl = _el('particlesGravityStrengthNum');
   const particlesBouncinessEl = _el('particlesBounciness');
   const particlesFrictionEl = _el('particlesFriction');
@@ -11236,7 +11364,9 @@ void main() {
     particlesShapeEl.value = S.particles.shape;
     particlesSizeEl.value = particlesSizeNumEl.value = S.particles.size;
     particlesMaxCountEl.value = particlesMaxCountNumEl.value = S.particles.maxCount;
-    particlesGravityEl.value = S.particles.gravityMode;
+    particlesGravityAngleEl.value = particlesGravityAngleNumEl.value = S.particles.gravityAngle;
+    particlesAttractEl.value = particlesAttractNumEl.value = S.particles.attractStrength;
+    particlesFalloffEl.value = S.particles.attractFalloff;
     particlesGravityStrengthEl.value = particlesGravityStrengthNumEl.value = S.particles.gravityStrength;
     particlesBouncinessEl.value = S.particles.bounciness;
     particlesFrictionEl.value = S.particles.friction;
@@ -11274,7 +11404,12 @@ void main() {
   _on(particlesSizeNumEl, 'input', () => { S.particles.size = clamp(parseFloat(particlesSizeNumEl.value) || 0.5, 0.5, 24); particlesSizeEl.value = S.particles.size; });
   _on(particlesMaxCountEl, 'input', () => { S.particles.maxCount = parseInt(particlesMaxCountEl.value) || 20; particlesMaxCountNumEl.value = S.particles.maxCount; });
   _on(particlesMaxCountNumEl, 'input', () => { S.particles.maxCount = clamp(parseInt(particlesMaxCountNumEl.value) || 20, 20, 3000); particlesMaxCountEl.value = S.particles.maxCount; });
-  _on(particlesGravityEl, 'change', () => { S.particles.gravityMode = particlesGravityEl.value; });
+  _on(particlesGravityAngleEl, 'input', () => { S.particles.gravityAngle = clamp(parseFloat(particlesGravityAngleEl.value) || 0, 0, 360); particlesGravityAngleNumEl.value = S.particles.gravityAngle; });
+  _on(particlesGravityAngleNumEl, 'input', () => { S.particles.gravityAngle = clamp(parseFloat(particlesGravityAngleNumEl.value) || 0, 0, 360); particlesGravityAngleEl.value = S.particles.gravityAngle; });
+  _on(particlesAttractEl, 'input', () => { S.particles.attractStrength = clamp(parseFloat(particlesAttractEl.value) || 0, -2000, 2000); particlesAttractNumEl.value = S.particles.attractStrength; });
+  _on(particlesAttractNumEl, 'input', () => { S.particles.attractStrength = clamp(parseFloat(particlesAttractNumEl.value) || 0, -2000, 2000); particlesAttractEl.value = S.particles.attractStrength; });
+  _on(particlesFalloffEl, 'change', () => { S.particles.attractFalloff = particlesFalloffEl.value; });
+  _on(particlesAttractCenterBtn, 'click', () => { S.particles.attractNorm = null; });
   _on(particlesGravityStrengthEl, 'input', () => { S.particles.gravityStrength = parseFloat(particlesGravityStrengthEl.value) || 0; particlesGravityStrengthNumEl.value = S.particles.gravityStrength; });
   _on(particlesGravityStrengthNumEl, 'input', () => { S.particles.gravityStrength = clamp(parseFloat(particlesGravityStrengthNumEl.value) || 0, 0, 2000); particlesGravityStrengthEl.value = S.particles.gravityStrength; });
   _on(particlesBouncinessEl, 'input', () => { S.particles.bounciness = clamp(parseFloat(particlesBouncinessEl.value) || 0, 0, 1); });
@@ -13909,12 +14044,15 @@ void main() {
       particlesSize: 'Size',
       particlesMaxCount: 'Max particles',
       particlesGravity: 'Gravity',
-      particlesGravityOff: 'Off',
-      particlesGravityDown: 'Down',
-      particlesGravityUp: 'Up',
-      particlesGravityIn: 'Toward centre',
-      particlesGravityOut: 'Away from centre',
-      particlesGravityStrength: 'Gravity strength',
+      particlesGravityAngle: "Gravity direction",
+      particlesAttract: "Attractor",
+      particlesFalloff: "Falloff",
+      particlesFalloffConstant: "Even",
+      particlesFalloffSpring: "Spring",
+      particlesFalloffInverse: "Orbit (1/r²)",
+      particlesAttractPos: "Attractor position",
+      particlesAttractCenter: "Centre",
+      hintParticlesGravity: "Gravity pulls everything one way (90° is down). The attractor pulls toward the gold ring in the room, or pushes away when negative; drag the ring to move it. Even pulls equally everywhere, Spring pulls harder the further away a particle is, Orbit pulls harder up close, so a sideways throw ends up circling it.",
       particlesBounciness: 'Bounciness',
       particlesFriction: 'Friction',
       particlesSpawnRate: 'Continuous spawn',
@@ -14245,12 +14383,15 @@ void main() {
       particlesSize: 'Tamaño',
       particlesMaxCount: 'Máx. partículas',
       particlesGravity: 'Gravedad',
-      particlesGravityOff: 'Desactivada',
-      particlesGravityDown: 'Hacia abajo',
-      particlesGravityUp: 'Hacia arriba',
-      particlesGravityIn: 'Hacia el centro',
-      particlesGravityOut: 'Alejándose del centro',
-      particlesGravityStrength: 'Fuerza de gravedad',
+      particlesGravityAngle: "Dirección de la gravedad",
+      particlesAttract: "Atractor",
+      particlesFalloff: "Atenuación",
+      particlesFalloffConstant: "Uniforme",
+      particlesFalloffSpring: "Muelle",
+      particlesFalloffInverse: "Órbita (1/r²)",
+      particlesAttractPos: "Posición del atractor",
+      particlesAttractCenter: "Centrar",
+      hintParticlesGravity: "La gravedad tira de todo en una dirección (90° es hacia abajo). El atractor tira hacia el anillo dorado de la sala, o empuja si es negativo; arrastra el anillo para moverlo. Uniforme tira igual en todas partes, Muelle tira más fuerte cuanto más lejos está la partícula, Órbita tira más fuerte de cerca, así que un lanzamiento lateral acaba girando a su alrededor.",
       particlesBounciness: 'Rebote',
       particlesFriction: 'Fricción',
       particlesSpawnRate: 'Generación continua',
@@ -14581,12 +14722,15 @@ void main() {
       particlesSize: 'Tamanho',
       particlesMaxCount: 'Máx. de partículas',
       particlesGravity: 'Gravidade',
-      particlesGravityOff: 'Desativada',
-      particlesGravityDown: 'Para baixo',
-      particlesGravityUp: 'Para cima',
-      particlesGravityIn: 'Para o centro',
-      particlesGravityOut: 'Para fora do centro',
-      particlesGravityStrength: 'Força da gravidade',
+      particlesGravityAngle: "Direção da gravidade",
+      particlesAttract: "Atrator",
+      particlesFalloff: "Atenuação",
+      particlesFalloffConstant: "Uniforme",
+      particlesFalloffSpring: "Mola",
+      particlesFalloffInverse: "Órbita (1/r²)",
+      particlesAttractPos: "Posição do atrator",
+      particlesAttractCenter: "Centrar",
+      hintParticlesGravity: "A gravidade puxa tudo numa direção (90° é para baixo). O atrator puxa em direção ao anel dourado na sala, ou empurra quando é negativo; arraste o anel para o mover. Uniforme puxa por igual em todo o lado, Mola puxa mais quanto mais longe estiver a partícula, Órbita puxa mais de perto, por isso um lançamento lateral acaba a orbitá-lo.",
       particlesBounciness: 'Quique',
       particlesFriction: 'Atrito',
       particlesSpawnRate: 'Geração contínua',
@@ -14917,12 +15061,15 @@ void main() {
       particlesSize: 'Taille',
       particlesMaxCount: 'Particules max.',
       particlesGravity: 'Gravité',
-      particlesGravityOff: 'Désactivée',
-      particlesGravityDown: 'Vers le bas',
-      particlesGravityUp: 'Vers le haut',
-      particlesGravityIn: 'Vers le centre',
-      particlesGravityOut: 'Loin du centre',
-      particlesGravityStrength: 'Force de gravité',
+      particlesGravityAngle: "Direction de la gravité",
+      particlesAttract: "Attracteur",
+      particlesFalloff: "Atténuation",
+      particlesFalloffConstant: "Uniforme",
+      particlesFalloffSpring: "Ressort",
+      particlesFalloffInverse: "Orbite (1/r²)",
+      particlesAttractPos: "Position de l'attracteur",
+      particlesAttractCenter: "Centrer",
+      hintParticlesGravity: "La gravité tire tout dans une direction (90° vers le bas). L'attracteur tire vers l'anneau doré dans la salle, ou repousse s'il est négatif ; faites glisser l'anneau pour le déplacer. Uniforme tire pareil partout, Ressort tire plus fort plus la particule est loin, Orbite tire plus fort de près, donc un lancer latéral finit par tourner autour.",
       particlesBounciness: 'Rebond',
       particlesFriction: 'Friction',
       particlesSpawnRate: 'Génération continue',
@@ -15660,6 +15807,8 @@ void main() {
     particlesGravityStrength: () => FACTORY.particles.gravityStrength,
     particlesBounciness: () => FACTORY.particles.bounciness,
     particlesFriction: () => FACTORY.particles.friction,
+    particlesGravityAngle: () => FACTORY.particles.gravityAngle,
+    particlesAttract: () => FACTORY.particles.attractStrength,
     particlesSpawnRate: () => FACTORY.particles.spawnRate,
     particlesSpawnSpread: () => FACTORY.particles.spawnSpread,
     particlesSpawnAngle: () => FACTORY.particles.spawnAngle,

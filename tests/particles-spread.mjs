@@ -75,7 +75,7 @@ await page.evaluate(() => {
 // ---- 1. Exact determinism at zero spread / zero cone / single speed ----
 {
   const r = await page.evaluate(() => {
-    __setup({ shape: 'circle', particles: { spawnSpread: 0, spawnCone: 0, spawnAngle: 30, spawnSpeed: [90, 90], gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 3000 } });
+    __setup({ shape: 'circle', particles: { spawnSpread: 0, spawnCone: 0, spawnAngle: 30, spawnSpeed: [90, 90], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1, maxCount: 3000 } });
     const c = __center();
     Voidulator.spawnParticleBurst(c.x, c.y - 40, 200, 0);
     const at0 = __spread();
@@ -101,7 +101,7 @@ for (const [label, opts] of [
   ['blob', { shape: 'blob', bend: 0 }]
 ]) {
   divergence[label] = await page.evaluate((o) => {
-    __setup({ ...o, particles: { spawnSpread: 0, spawnCone: 0.2, spawnAngle: 30, spawnSpeed: [90, 90], gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 3000 } });
+    __setup({ ...o, particles: { spawnSpread: 0, spawnCone: 0.2, spawnAngle: 30, spawnSpeed: [90, 90], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1, maxCount: 3000 } });
     const S = Voidulator.S;
     const b = S.isCircle
       ? { x: S.circle.cx, y: S.circle.cy - S.circle.R * 0.35 }
@@ -146,7 +146,7 @@ ok('a plain circle is integrable: 0.2° barely separates them at all',
 // ---- 3. Infinite bounces: energy conserved over a long run ----
 for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
   const r = await page.evaluate((sh) => {
-    __setup({ shape: sh, bend: 0, particles: { spawnSpread: 0, spawnCone: 0, spawnAngle: 17, spawnSpeed: [120, 120], gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 100 } });
+    __setup({ shape: sh, bend: 0, particles: { spawnSpread: 0, spawnCone: 0, spawnAngle: 17, spawnSpeed: [120, 120], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1, maxCount: 100 } });
     const S = Voidulator.S;
     const c = S.isCircle ? { x: S.circle.cx, y: S.circle.cy }
       : (() => { let sx = 0, sy = 0; for (const v of S.vertices) { sx += v.x; sy += v.y; } return { x: sx / S.vertices.length, y: sy / S.vertices.length }; })();
@@ -173,7 +173,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 // ---- 4. Containment stress at high speed with the smaller wall epsilon ----
 {
   const r = await page.evaluate(() => {
-    __setup({ shape: 'regular-3', bend: 0, particles: { spawnSpread: 0, spawnCone: 360, spawnSpeed: [5000, 5200], gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 200 } });
+    __setup({ shape: 'regular-3', bend: 0, particles: { spawnSpread: 0, spawnCone: 360, spawnSpeed: [5000, 5200], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1, maxCount: 200 } });
     const S = Voidulator.S;
     let sx = 0, sy = 0; for (const v of S.vertices) { sx += v.x; sy += v.y; }
     const c = { x: sx / S.vertices.length, y: sy / S.vertices.length };
@@ -250,7 +250,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 // ---- 7. Renders clean ----
 {
   const r = await page.evaluate(async () => {
-    __setup({ shape: 'circle', particles: { spawnSpread: 0.2, spawnCone: 1, spawnSpeed: [40, 40], gravityMode: 'off', friction: 0, bounciness: 1 } });
+    __setup({ shape: 'circle', particles: { spawnSpread: 0.2, spawnCone: 1, spawnSpeed: [40, 40], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1 } });
     const c = __center();
     Voidulator.spawnParticleBurst(c.x, c.y, 300, 0);
     let t = performance.now();
@@ -269,7 +269,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 // ---- 8. Particles collide as discs, not points ----
 {
   const r = await page.evaluate(() => {
-    __setup({ shape: 'circle', particles: { size: 24, spawnSpread: 0, spawnCone: 360, spawnSpeed: [200, 200], gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 200 } });
+    __setup({ shape: 'circle', particles: { size: 24, spawnSpread: 0, spawnCone: 360, spawnSpeed: [200, 200], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1, maxCount: 200 } });
     const c = __center();
     Voidulator.spawnParticleBurst(c.x, c.y, 40, 0);
     let worst = -Infinity;
@@ -287,7 +287,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 // ---- 9. Restitution damps the normal component only ----
 {
   const r = await page.evaluate(() => {
-    __setup({ shape: 'circle', particles: { size: 1, spawnSpread: 0, spawnCone: 0, spawnSpeed: [300, 300], gravityMode: 'off', friction: 0, bounciness: 0.5, maxCount: 10 } });
+    __setup({ shape: 'circle', particles: { size: 1, spawnSpread: 0, spawnCone: 0, spawnSpeed: [300, 300], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 0.5, maxCount: 10 } });
     const c = __center();
     // One head-on hit (straight at the wall) vs one grazing skim along it.
     const shot = (angDeg, fromR) => {
@@ -311,7 +311,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 // ---- 10. Max particles caps a pool that is already live ----
 {
   const r = await page.evaluate(() => {
-    __setup({ shape: 'circle', particles: { size: 4, maxCount: 3000, spawnSpread: 10, spawnCone: 360, spawnSpeed: [80, 120], gravityMode: 'off', friction: 0, bounciness: 1 } });
+    __setup({ shape: 'circle', particles: { size: 4, maxCount: 3000, spawnSpread: 10, spawnCone: 360, spawnSpeed: [80, 120], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1 } });
     const c = __center();
     Voidulator.spawnParticleBurst(c.x, c.y, 500, 0);
     const before = Voidulator.liveParticles.length;
@@ -330,7 +330,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 // catch "the optimisation is gone", not measure it.
 {
   const r = await page.evaluate(() => {
-    __setup({ shape: 'blob', particles: { size: 4, maxCount: 3000, spawnSpread: 30, spawnCone: 360, spawnSpeed: [150, 250], gravityMode: 'off', friction: 0, bounciness: 1 } });
+    __setup({ shape: 'blob', particles: { size: 4, maxCount: 3000, spawnSpread: 30, spawnCone: 360, spawnSpeed: [150, 250], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1 } });
     const S = Voidulator.S;
     let sx = 0, sy = 0; for (const v of S.vertices) { sx += v.x; sy += v.y; }
     Voidulator.spawnParticleBurst(sx / S.vertices.length, sy / S.vertices.length, 2000, 0);
@@ -349,7 +349,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 // 8px ball wore a faceted 24px aura that reads as a shadow attached to it.
 {
   const r = await page.evaluate(() => {
-    __setup({ shape: 'circle', particles: { size: 8, spawnSpread: 0, spawnCone: 360, spawnSpeed: [0, 0], gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 10, groups: 1 } });
+    __setup({ shape: 'circle', particles: { size: 8, spawnSpread: 0, spawnCone: 360, spawnSpeed: [0, 0], gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1, maxCount: 10, groups: 1 } });
     Voidulator.S.particles.palette = [{ h: 0, s: 100, l: 50 }];
     Voidulator.S.trails.enabled = false;
     Voidulator.S.bloom.enabled = true; Voidulator.S.bloom.strength = 0.85; Voidulator.S.bloom.threshold = 0.3;
@@ -401,7 +401,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     // 60 shapes laid out on deliberately NON-integer coordinates, so any
     // dependence on sub-pixel position shows up as spread between them.
     const grid = (shape, size) => {
-      __setup({ shape: 'circle', particles: { shape, size, gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 200, groups: 1, spawnSpread: 0, spawnCone: 360, spawnSpeed: [0, 0] } });
+      __setup({ shape: 'circle', particles: { shape, size, gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1, maxCount: 200, groups: 1, spawnSpread: 0, spawnCone: 360, spawnSpeed: [0, 0] } });
       S.particles.palette = [{ h: 0, s: 100, l: 50 }];
       S.trails.enabled = false; S.bloom.enabled = false;
       const c = __center();
@@ -448,7 +448,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 {
   const r = await page.evaluate(() => {
     const S = Voidulator.S, cv = document.getElementById('gl'), gl = cv.getContext('webgl2');
-    __setup({ shape: 'circle', particles: { shape: 'circle', size: 8, gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 200, groups: 1, spawnSpread: 0, spawnCone: 360, spawnSpeed: [0, 0] } });
+    __setup({ shape: 'circle', particles: { shape: 'circle', size: 8, gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1, maxCount: 200, groups: 1, spawnSpread: 0, spawnCone: 360, spawnSpeed: [0, 0] } });
     S.particles.palette = [{ h: 0, s: 0, l: 100 }];
     S.trails.enabled = true; S.trails.length = 180; S.bloom.enabled = false;
     const c = __center();
@@ -485,7 +485,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
       return { n: ps.length, maxSpeed: Math.max(...sp), minSpeed: Math.min(...sp), distinct: xs.size };
     };
     // Stream settings deliberately fast, so a drop that used them would show
-    const stream = { spawnSpeed: [300, 400], spawnCone: 360, spawnAngle: 0, spawnSpread: 3, gravityMode: 'down', burstCount: 40, maxCount: 3000, spawnRate: 0 };
+    const stream = { spawnSpeed: [300, 400], spawnCone: 360, spawnAngle: 0, spawnSpread: 3, gravityStrength: 500, gravityAngle: 90, attractStrength: 0, burstCount: 40, maxCount: 3000, spawnRate: 0 };
     __setup({ shape: 'circle', particles: { ...stream } });
     out.defaultLaunch = S.particles.dropLaunch;
     const c = __center();
@@ -512,7 +512,7 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     document.getElementById('particlesLaunchToggle').click(); // back off
     // Continuous spawn still uses spawnSpeed
     V.clearLiveParticles();
-    Object.assign(S.particles, { gravityMode: 'off', friction: 0, spawnRate: 600 });
+    Object.assign(S.particles, { gravityStrength: 0, attractStrength: 0, friction: 0, spawnRate: 600 });
     V.advanceParticles(1 / 60); S.particles.spawnRate = 0;
     const sp = V.liveParticles.map(p => Math.hypot(p.vx, p.vy));
     out.stream = { n: sp.length, min: Math.min(...sp), max: Math.max(...sp) };
@@ -524,6 +524,164 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     r.button.n === 40 && r.button.maxSpeed === 0 && r.rowHiddenOff && r.rowShownOn && r.launched &&
     r.stream.n > 0 && r.stream.min >= 300 - 1e-6 && r.stream.max <= 400 + 1e-6,
     JSON.stringify(r));
+}
+
+// ---- 16. Gravity as a direction + point attractor ----
+{
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S;
+    const out = {};
+    // (a) Old gravityMode scenes migrate through the one loader
+    const base = V.captureScene();
+    const mig = {};
+    for (const mode of ['off', 'down', 'up', 'centerIn', 'centerOut']) {
+      const old = JSON.parse(JSON.stringify(base));
+      old.particles = { ...old.particles, gravityMode: mode, gravityStrength: 400 };
+      for (const k of ['gravityAngle', 'attractStrength', 'attractFalloff', 'attractNorm']) delete old.particles[k];
+      V.applySceneInstant(old);
+      const P = S.particles;
+      mig[mode] = { g: P.gravityStrength, ang: P.gravityAngle, k: P.attractStrength, f: P.attractFalloff, at: P.attractNorm, left: 'gravityMode' in P };
+    }
+    out.mig = mig;
+    // An old preset file takes the same path
+    const pre = V.currentPreset();
+    pre.particles = { ...pre.particles, gravityMode: 'up', gravityStrength: 250 };
+    delete pre.particles.gravityAngle;
+    V.applyPreset(pre);
+    out.preset = { g: S.particles.gravityStrength, ang: S.particles.gravityAngle };
+
+    // (b) The migrated centerIn force is exactly the old one: magnitude g,
+    // toward the room's own centre. Pentagon, where the bounding-box centre
+    // and the centroid differ, so "null = room centre" is really tested.
+    const shapeSel = document.getElementById('shape');
+    shapeSel.value = 'regular'; shapeSel.dispatchEvent(new Event('change', { bubbles: true }));
+    const sidesEl = document.getElementById('sides');
+    if (sidesEl) { sidesEl.value = 5; sidesEl.dispatchEvent(new Event('input', { bubbles: true })); }
+    Object.assign(S.particles, { enabled: true, gravityStrength: 0, attractStrength: 300, attractFalloff: 'constant', attractNorm: null, friction: 0, spawnRate: 0 });
+    // The old centerIn aimed at roomCenter(), the vertex average
+    let cx = 0, cy = 0;
+    for (const v of S.vertices) { cx += v.x; cy += v.y; }
+    cx /= S.vertices.length; cy /= S.vertices.length;
+    out.bboxOff = (() => { const xs = S.vertices.map(v => v.x), ys = S.vertices.map(v => v.y);
+      return Math.hypot((Math.min(...xs) + Math.max(...xs)) / 2 - cx, (Math.min(...ys) + Math.max(...ys)) / 2 - cy); })();
+    const probe = (x, y) => {
+      V.clearLiveParticles();
+      V.liveParticles.push({ x, y, vx: 0, vy: 0, group: 0 });
+      V.advanceParticles(1 / 60);
+      const p = V.liveParticles[0];
+      return { ax: p.vx * 60, ay: p.vy * 60 };
+    };
+    const a1 = probe(cx + 60, cy - 80);
+    out.constMag = Math.hypot(a1.ax, a1.ay);
+    out.constDir = (a1.ax * -60 + a1.ay * 80) / (100 * out.constMag); // cos of angle to the true centre
+    // (c) Uniform pull follows gravityAngle (0 = +x)
+    Object.assign(S.particles, { gravityStrength: 200, gravityAngle: 0, attractStrength: 0 });
+    const a2 = probe(cx, cy);
+    out.dir0 = a2;
+    S.particles.gravityAngle = 270;
+    out.dir270 = probe(cx, cy);
+    // (d) Both add up
+    Object.assign(S.particles, { gravityStrength: 200, gravityAngle: 90, attractStrength: 300, attractFalloff: 'constant' });
+    out.sum = probe(cx - 100, cy); // attractor pulls +x 300, gravity +y 200
+    // (e) Spring grows with distance; inverse falls off far away
+    Object.assign(S.particles, { gravityStrength: 0, attractFalloff: 'spring' });
+    out.spring = [Math.hypot(...Object.values(probe(cx - 40, cy))), Math.hypot(...Object.values(probe(cx - 120, cy)))];
+    S.particles.attractFalloff = 'inverse';
+    out.inverse = [Math.hypot(...Object.values(probe(cx - 120, cy))), Math.hypot(...Object.values(probe(cx - 240, cy)))];
+    V.clearLiveParticles();
+    return out;
+  });
+  const m = r.mig;
+  ok('old gravityMode scenes migrate: off/down/up become a direction, centerIn/Out a centre attractor',
+    m.off.g === 0 && m.off.k === 0 &&
+    m.down.g === 400 && m.down.ang === 90 && m.down.k === 0 &&
+    m.up.g === 400 && m.up.ang === 270 &&
+    m.centerIn.g === 0 && m.centerIn.k === 400 && m.centerIn.f === 'constant' && m.centerIn.at === null &&
+    m.centerOut.k === -400 && m.centerOut.f === 'constant' &&
+    Object.values(m).every(v => !v.left) && r.preset.g === 250 && r.preset.ang === 270,
+    JSON.stringify(r.mig) + ' preset ' + JSON.stringify(r.preset));
+  ok('migrated centerIn keeps the old force: same magnitude, aimed at the room centre (pentagon)',
+    Math.abs(r.constMag - 300) < 1e-6 && r.constDir > 0.999999 && r.bboxOff > 5, `mag ${r.constMag} cos ${r.constDir}, bbox centre ${r.bboxOff.toFixed(1)}px away`);
+  ok('gravity direction: 0° pulls +x, 270° pulls up; direction and attractor add',
+    Math.abs(r.dir0.ax - 200) < 1e-6 && Math.abs(r.dir0.ay) < 1e-6 &&
+    Math.abs(r.dir270.ay + 200) < 1e-6 && Math.abs(r.dir270.ax) < 1e-6 &&
+    Math.abs(r.sum.ax - 300) < 1e-6 && Math.abs(r.sum.ay - 200) < 1e-6,
+    JSON.stringify([r.dir0, r.dir270, r.sum]));
+  ok('spring pull grows with distance (×3 at 3× the distance); orbit pull falls off',
+    Math.abs(r.spring[1] / r.spring[0] - 3) < 1e-6 && r.inverse[1] < r.inverse[0] * 0.5,
+    JSON.stringify([r.spring, r.inverse]));
+}
+
+// ---- 17. Orbit falloff gives real orbits; attractor drags, saves, sanitizes ----
+{
+  await page.evaluate(() => window.__setup({ shape: 'circle', particles: { gravityStrength: 0, attractStrength: 400, attractFalloff: 'inverse', attractNorm: null, friction: 0, bounciness: 1, spawnRate: 0, maxCount: 10 } }));
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, c = window.__center();
+    // Circular-orbit speed at r = r0: v^2 / r = a(r)
+    const r0 = c.R * 0.5, s = r0 * 0.25, k = 400;
+    const a = k * r0 * r0 * r0 / Math.pow(r0 * r0 + s * s, 1.5);
+    const v = Math.sqrt(a * r0);
+    V.liveParticles.push({ x: c.x + r0, y: c.y, vx: 0, vy: -v, group: 0 });
+    let rMin = Infinity, rMax = 0, turned = 0, prev = 0;
+    for (let i = 0; i < 60 * 20; i++) {
+      V.advanceParticles(1 / 60);
+      const p = V.liveParticles[0];
+      const rr = Math.hypot(p.x - c.x, p.y - c.y);
+      rMin = Math.min(rMin, rr); rMax = Math.max(rMax, rr);
+      const ang = Math.atan2(p.y - c.y, p.x - c.x);
+      let d = ang - prev; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI;
+      turned += d; prev = ang;
+    }
+    V.clearLiveParticles();
+    return { r0, rMin, rMax, turns: Math.abs(turned) / (2 * Math.PI) };
+  });
+  ok('orbit falloff: a tangential throw at the circular-orbit speed keeps circling (radius within 3%)',
+    r.rMin > r.r0 * 0.97 && r.rMax < r.r0 * 1.03 && r.turns > 2, JSON.stringify(r));
+
+  // Drag the gold ring with the real mouse
+  await page.evaluate(() => {
+    window.Voidulator.S.showEmitter = true;
+    const w = document.getElementById('welcomeModal'); // covers the stage on a first visit
+    if (w) w.style.display = 'none';
+  });
+  const pos = await page.evaluate(() => {
+    const c = window.__center(), rect = document.getElementById('overlay').getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + c.x, rect.top + c.y);
+    return { x: rect.left + c.x, y: rect.top + c.y, cx: c.x, cy: c.y, R: c.R, hit: hit && (hit.id || hit.className) };
+  });
+  await page.mouse.move(pos.x, pos.y);
+  await page.mouse.down();
+  await page.mouse.move(pos.x + pos.R * 0.3, pos.y - pos.R * 0.2, { steps: 5 });
+  await page.mouse.up();
+  const d = await page.evaluate((pos) => {
+    const V = window.Voidulator, S = V.S;
+    const out = { norm: S.particles.attractNorm, dragging: S.attractDragging, n: V.liveParticles.length };
+    // Force now points at the new spot
+    V.liveParticles.push({ x: pos.cx, y: pos.cy, vx: 0, vy: 0, group: 0 });
+    V.advanceParticles(1 / 60);
+    const p = V.liveParticles[V.liveParticles.length - 1];
+    out.dir = Math.atan2(p.vy, p.vx) * 180 / Math.PI;
+    V.clearLiveParticles();
+    // Round trip through a scene, and the Centre button
+    const saved = V.captureScene();
+    S.particles.attractNorm = null;
+    V.applySceneInstant(saved);
+    out.trip = S.particles.attractNorm;
+    document.getElementById('particlesAttractCenterBtn').click();
+    out.centred = S.particles.attractNorm;
+    // Untrusted input
+    const bad = V.sanitizeScene({ particles: { attractNorm: { nx: 'x', ny: 1 }, attractFalloff: 'boom', attractStrength: 1e9, gravityAngle: -50 } });
+    out.bad = bad.particles;
+    return out;
+  }, pos);
+  const expDir = Math.atan2(-0.2, 0.3) * 180 / Math.PI;
+  ok('dragging the attractor ring moves it (no particles dropped), the pull follows, and it round-trips',
+    d.norm && !d.dragging && d.n === 0 && Math.abs(d.dir - expDir) < 2 &&
+    d.trip && Math.abs(d.trip.nx - d.norm.nx) < 1e-12 && d.centred === null,
+    JSON.stringify(d) + ' expected dir ' + expDir + ' pointer hit ' + pos.hit);
+  ok('sanitizeScene: bad attractor position → centre, bad falloff → inverse, strengths clamped',
+    d.bad.attractNorm === null && d.bad.attractFalloff === 'inverse' && d.bad.attractStrength === 2000 && d.bad.gravityAngle === 0,
+    JSON.stringify(d.bad));
 }
 
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
