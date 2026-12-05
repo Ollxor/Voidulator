@@ -4079,7 +4079,7 @@
       maxCount: 600,        // live pool cap; oldest evicted first past this, same policy as liveRings
       // Gravity is two continuous forces that add up (replaced the
       // off/down/up/centerIn/centerOut gravityMode enum, which
-      // readParticleGravity() migrates):
+      // migrateParticleGravity() converts):
       gravityStrength: 500, // px/s^2, a uniform pull in one direction (0 = none)
       gravityAngle: 90,     // deg, same convention as spawnAngle (0 = +x, 90 = down)
       attractStrength: 0,   // px/s^2 toward attractNorm, signed (negative pushes away); see particleGravity() for what it means per falloff
@@ -4916,27 +4916,29 @@
   // Particles gravity used to be one enum, gravityMode (off/down/up/
   // centerIn/centerOut), plus gravityStrength. It is now a direction
   // (gravityStrength + gravityAngle) plus a point attractor. A scene saved
-  // before that has gravityMode and no gravityAngle; loadSceneData() has
-  // already set the table defaults, so convert the old enum on top of them.
-  // centerIn/out become a centre attractor with the 'constant' falloff,
-  // which is exactly the old force (same magnitude, toward/away from the
-  // room centre). Runs after the table loop, and drops gravityMode from S
-  // so captureScene() never writes it back out.
-  function readParticleGravity(src) {
-    const P = S.particles;
-    delete P.gravityMode;
-    if (!src || src.gravityAngle !== undefined || typeof src.gravityMode !== 'string') return;
-    const g = P.gravityStrength;
-    switch (src.gravityMode) {
-      case 'off': P.gravityStrength = 0; break;
-      case 'up': P.gravityAngle = 270; break;
+  // before that has gravityMode and no gravityAngle. sanitizeScene() calls
+  // this on its copy, so every loader AND lerpScene() (which blends toward
+  // the target scene's raw fields) see the new fields; blending toward the
+  // table defaults and then snapping to the migrated values at the end would
+  // jump. centerIn/out become a centre attractor with the 'constant'
+  // falloff, which is exactly the old force (same magnitude, toward/away
+  // from the room centre). gravityMode is dropped so it never round-trips.
+  function migrateParticleGravity(p) {
+    if (!p || typeof p !== 'object') return;
+    const mode = p.gravityMode;
+    delete p.gravityMode;
+    if (p.gravityAngle !== undefined || typeof mode !== 'string') return;
+    const g = p.gravityStrength ?? SCENE_FIELD['particles.gravityStrength'].def;
+    switch (mode) {
+      case 'off': p.gravityStrength = 0; break;
+      case 'up': p.gravityAngle = 270; break;
       case 'centerIn': case 'centerOut':
-        P.gravityStrength = 0;
-        P.attractStrength = src.gravityMode === 'centerIn' ? g : -g;
-        P.attractFalloff = 'constant';
-        P.attractNorm = null;
+        p.gravityStrength = 0;
+        p.attractStrength = mode === 'centerIn' ? g : -g;
+        p.attractFalloff = 'constant';
+        p.attractNorm = null;
         break;
-      default: P.gravityAngle = 90; // 'down'
+      default: p.gravityAngle = 90; // 'down'
     }
   }
   // Interpolate between two saved segment configs for scene transitions. Same
@@ -5049,22 +5051,22 @@
     ['field.radialMode', 'off', 'end'], ['field.radialRate', 0.2, 'end'], ['field.radialDepth', 1, 'end'],
     ['field.radialDuty', 0.5, 'end'],
     // Particles
-    ['particles.enabled', false, 'end'], ['particles.shape', 'circle', 'end'], ['particles.size', 6, 'end', 0.5, 24],
+    ['particles.enabled', false, 'end'], ['particles.shape', 'circle', 'mid'], ['particles.size', 6, 'lerp', 0.5, 24],
     ['particles.maxCount', 600, 'end', 20, 3000, true],
-    ['particles.gravityStrength', 500, 'end', 0, 2000], ['particles.gravityAngle', 90, 'end', 0, 360],
-    ['particles.attractStrength', 0, 'end', -2000, 2000], ['particles.attractFalloff', 'inverse', 'end'],
-    ['particles.attractMove', 'off', 'end'], ['particles.attractMoveRate', 0.2, 'end', -1, 1],
-    ['particles.attractMoveSize', 0.5, 'end', 0, 1], ['particles.attractMoveSides', 3, 'end', 2, 12, true],
-    ['particles.emitMove', 'off', 'end'], ['particles.emitMoveRate', 0.2, 'end', -1, 1],
-    ['particles.emitMoveSize', 0.5, 'end', 0, 1], ['particles.emitMoveSides', 3, 'end', 2, 12, true],
-    ['particles.spawnSpin', 0, 'end', -360, 360],
-    ['particles.geometric', true, 'end'], ['particles.rot', 0, 'end', 0, 360], ['particles.spin', 0, 'end', -180, 180],
-    ['particles.spawnAim', 'fixed', 'end'],
-    ['particles.bounciness', 0.8, 'end'], ['particles.friction', 0.15, 'end'],
-    ['particles.spawnRate', 0, 'end', 0, 200], ['particles.spawnSpeed', [60, 160], 'end'],
-    ['particles.spawnSpread', 3, 'end'], ['particles.spawnAngle', 0, 'end'], ['particles.spawnCone', 360, 'end'],
-    ['particles.dropLaunch', false, 'end'], ['particles.dropSpeed', [60, 160], 'end'],
-    ['particles.dropAngle', 0, 'end'], ['particles.dropCone', 360, 'end'],
+    ['particles.gravityStrength', 500, 'lerp', 0, 2000], ['particles.gravityAngle', 90, 'angle', 0, 360],
+    ['particles.attractStrength', 0, 'lerp', -2000, 2000], ['particles.attractFalloff', 'inverse', 'mid'],
+    ['particles.attractMove', 'off', 'mid'], ['particles.attractMoveRate', 0.2, 'lerp', -1, 1],
+    ['particles.attractMoveSize', 0.5, 'lerp', 0, 1], ['particles.attractMoveSides', 3, 'mid', 2, 12, true],
+    ['particles.emitMove', 'off', 'mid'], ['particles.emitMoveRate', 0.2, 'lerp', -1, 1],
+    ['particles.emitMoveSize', 0.5, 'lerp', 0, 1], ['particles.emitMoveSides', 3, 'mid', 2, 12, true],
+    ['particles.spawnSpin', 0, 'lerp', -360, 360],
+    ['particles.geometric', true, 'end'], ['particles.rot', 0, 'angle', 0, 360], ['particles.spin', 0, 'lerp', -180, 180],
+    ['particles.spawnAim', 'fixed', 'mid'],
+    ['particles.bounciness', 0.8, 'lerp'], ['particles.friction', 0.15, 'lerp'],
+    ['particles.spawnRate', 0, 'lerp', 0, 200], ['particles.spawnSpeed', [60, 160], 'vec'],
+    ['particles.spawnSpread', 3, 'lerp'], ['particles.spawnAngle', 0, 'angle'], ['particles.spawnCone', 360, 'lerp'],
+    ['particles.dropLaunch', false, 'mid'], ['particles.dropSpeed', [60, 160], 'vec'],
+    ['particles.dropAngle', 0, 'angle'], ['particles.dropCone', 360, 'lerp'],
     ['particles.burstCount', 60, 'end', 1, 500, true], ['particles.groups', 3, 'end', 1, 8, true],
     ['particles.activeGroup', 0, 'end', 0, 7, true], ['particles.scheme', 'rainbow', 'end'],
   ].map(([path, def, blend, min, max, int]) => {
@@ -5105,6 +5107,7 @@
     if (!scene || typeof scene !== 'object') scene = {};
     let out;
     try { out = JSON.parse(JSON.stringify(scene)); } catch (e) { out = {}; }
+    migrateParticleGravity(out.particles); // before the clamps, so migrated values get clamped too
     const parentOf = (path) => {
       const keys = path.split('.'), last = keys.pop();
       let o = out;
@@ -5224,7 +5227,7 @@
       ? JSON.parse(JSON.stringify(scene.particles.emittersNorm)) : [{ nx: 0.5, ny: 0.72 }];
     const an = scene.particles?.attractNorm;
     S.particles.attractNorm = an && typeof an === 'object' ? { nx: an.nx, ny: an.ny } : null;
-    readParticleGravity(scene.particles);
+    delete S.particles.gravityMode; // migrated in sanitizeScene()
 
     S.motion.time = 0;
 
@@ -12306,7 +12309,24 @@ void main() {
     ringTaper:     { label: 'Ring taper',       get: () => S.rings.taper,     set: v => S.rings.taper = v,     min: -1,   max: () => 1,          range: () => 1 },
     fieldAmp:      { label: 'Wave amplitude',   get: () => S.field.amp,       set: v => S.field.amp = v,       min: 0,    max: () => 2,          range: () => 1 },
     fieldFreq:     { label: 'Wave frequency',   get: () => S.field.freq,      set: v => S.field.freq = v,      min: 0.05, max: () => 4,          range: () => 2 },
-    fieldGain:     { label: 'Wave brightness',  get: () => S.field.gain,      set: v => S.field.gain = v,      min: 0.2,  max: () => 6,          range: () => 3 }
+    fieldGain:     { label: 'Wave brightness',  get: () => S.field.gain,      set: v => S.field.gain = v,      min: 0.2,  max: () => 6,          range: () => 3 },
+    // Particles (advanceParticles and the particle draw both run between
+    // applyModulation() and restoreModulation(), so every one of these is live)
+    ptSize: { label: 'Particle size', get: () => S.particles.size, set: v => S.particles.size = v, min: 0.5, max: () => 24, range: () => 8 },
+    ptGravity: { label: 'Particle gravity', get: () => S.particles.gravityStrength, set: v => S.particles.gravityStrength = v, min: 0, max: () => 2000, range: () => 1000 },
+    ptGravityAngle: { label: 'Particle gravity direction', get: () => S.particles.gravityAngle, set: v => S.particles.gravityAngle = v, min: 0, max: () => 360, range: () => 180, wrap: true },
+    ptAttract: { label: 'Particle attractor', get: () => S.particles.attractStrength, set: v => S.particles.attractStrength = v, min: -2000, max: () => 2000, range: () => 1000 },
+    ptAttractOrbit: { label: 'Attractor path size', get: () => S.particles.attractMoveSize, set: v => S.particles.attractMoveSize = v, min: 0, max: () => 1, range: () => 0.5 },
+    ptAttractRate: { label: 'Attractor path speed', get: () => S.particles.attractMoveRate, set: v => S.particles.attractMoveRate = v, min: -1, max: () => 1, range: () => 0.5 },
+    ptBounce: { label: 'Particle bounciness', get: () => S.particles.bounciness, set: v => S.particles.bounciness = v, min: 0, max: () => 1, range: () => 0.5 },
+    ptFriction: { label: 'Particle friction', get: () => S.particles.friction, set: v => S.particles.friction = v, min: 0, max: () => 3, range: () => 1 },
+    ptSpawnRate: { label: 'Particle spawn rate', get: () => S.particles.spawnRate, set: v => S.particles.spawnRate = v, min: 0, max: () => 200, range: () => 100 },
+    ptSpawnAngle: { label: 'Particle spawn direction', get: () => S.particles.spawnAngle, set: v => S.particles.spawnAngle = v, min: 0, max: () => 360, range: () => 180, wrap: true },
+    ptSpawnSpin: { label: 'Particle spawn spin', get: () => S.particles.spawnSpin, set: v => S.particles.spawnSpin = v, min: -360, max: () => 360, range: () => 180 },
+    ptSpawnSpread: { label: 'Particle spawn spread', get: () => S.particles.spawnSpread, set: v => S.particles.spawnSpread = v, min: 0, max: () => 40, range: () => 20 },
+    ptEmitOrbit: { label: 'Spawn path size', get: () => S.particles.emitMoveSize, set: v => S.particles.emitMoveSize = v, min: 0, max: () => 1, range: () => 0.5 },
+    ptEmitRate: { label: 'Spawn path speed', get: () => S.particles.emitMoveRate, set: v => S.particles.emitMoveRate = v, min: -1, max: () => 1, range: () => 0.5 },
+    ptFormSpin: { label: 'Spawn formation spin', get: () => S.particles.spin, set: v => S.particles.spin = v, min: -180, max: () => 180, range: () => 90 }
   };
 
   const MOD_SOURCES = {

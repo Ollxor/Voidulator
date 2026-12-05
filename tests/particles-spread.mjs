@@ -961,6 +961,65 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
   await page.evaluate(() => { window.Voidulator.S.particles.emittersNorm = [{ nx: 0.5, ny: 0.72 }]; });
 }
 
+// ---- 20. Particle params are modulation targets and blend in transitions ----
+{
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S;
+    const out = {};
+    // Every particle registry entry reads and writes its own S.particles field
+    out.registry = Object.entries(V.MOD_PARAMS).filter(([k]) => k.startsWith('pt')).map(([k, P]) => {
+      const before = P.get(), probe = P.min + (P.max() - P.min) * 0.37;
+      P.set(probe); const got = P.get(); P.set(before);
+      return { k, ok: Math.abs(got - probe) < 1e-9 && P.get() === before };
+    });
+    // A route drives a live particle param inside the frame and leaves the
+    // base value alone: beat → spawn rate, with spawnRate 0 as the base
+    const scene0 = V.captureScene();
+    V.clearLiveParticles();
+    Object.assign(S.particles, { enabled: true, spawnRate: 0, maxCount: 3000, emittersNorm: [{ nx: 0.5, ny: 0.5 }] });
+    const routes = S.modRoutes;
+    S.modRoutes = [{ source: 'beat', target: 'ptSpawnRate', amount: 1, enabled: true }];
+    let t = performance.now();
+    for (let i = 0; i < 30; i++) { S.beat.env = 1; V.step(t += 1000 / 60); }
+    out.spawned = V.liveParticles.length;
+    out.baseAfter = S.particles.spawnRate;
+    S.modRoutes = [];
+    V.clearLiveParticles();
+    for (let i = 0; i < 30; i++) { S.beat.env = 1; V.step(t += 1000 / 60); }
+    out.spawnedNoRoute = V.liveParticles.length;
+    S.modRoutes = routes;
+
+    // Transitions blend the particle fields (they used to snap at the end)
+    const a = V.sanitizeScene(V.captureScene()), b = V.sanitizeScene(V.captureScene());
+    Object.assign(a.particles, { gravityStrength: 0, gravityAngle: 350, size: 4, spawnSpeed: [0, 100], shape: 'circle' });
+    Object.assign(b.particles, { gravityStrength: 1000, gravityAngle: 10, size: 8, spawnSpeed: [100, 300], shape: 'square' });
+    V.lerpScene(a, b, 0.25);
+    out.q = { g: S.particles.gravityStrength, ang: S.particles.gravityAngle, size: S.particles.size, spd: [...S.particles.spawnSpeed], shape: S.particles.shape };
+    V.lerpScene(a, b, 0.75);
+    out.q3 = { shape: S.particles.shape };
+    // An old gravityMode target is migrated by sanitizeScene(), so the blend
+    // heads for the migrated force instead of jumping at the end
+    const old = JSON.parse(JSON.stringify(b));
+    for (const k of ['gravityAngle', 'attractStrength', 'attractFalloff', 'attractNorm']) delete old.particles[k];
+    Object.assign(old.particles, { gravityMode: 'centerIn', gravityStrength: 400 });
+    const oldS = V.sanitizeScene(old);
+    a.particles.attractStrength = 0;
+    V.lerpScene(a, oldS, 0.5);
+    out.oldMid = { g: S.particles.gravityStrength, k: S.particles.attractStrength, hasMode: 'gravityMode' in oldS.particles };
+    V.applySceneInstant(scene0);
+    return out;
+  });
+  const bad = r.registry.filter(x => !x.ok);
+  ok(`all ${r.registry.length} particle modulation targets read/write their own field`, r.registry.length >= 10 && !bad.length, JSON.stringify(bad));
+  ok('a beat → spawn-rate route spawns particles while the base spawn rate stays 0',
+    r.spawned >= 30 && r.baseAfter === 0 && r.spawnedNoRoute === 0, JSON.stringify({ spawned: r.spawned, base: r.baseAfter, without: r.spawnedNoRoute }));
+  ok('transitions blend particle gravity, size and speed; direction takes the short way round; shape switches midway',
+    Math.abs(r.q.g - 250) < 1e-6 && Math.abs(((r.q.ang % 360) + 360) % 360 - 355) < 1e-6 && Math.abs(r.q.size - 5) < 1e-6 &&
+    r.q.spd[0] === 25 && r.q.spd[1] === 150 && r.q.shape === 'circle' && r.q3.shape === 'square', JSON.stringify(r.q) + JSON.stringify(r.q3));
+  ok('a transition toward an old gravityMode scene blends toward the migrated force',
+    Math.abs(r.oldMid.g - 0) < 1e-6 && Math.abs(r.oldMid.k - 200) < 1e-6 && !r.oldMid.hasMode, JSON.stringify(r.oldMid));
+}
+
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
 
 await browser.close();
