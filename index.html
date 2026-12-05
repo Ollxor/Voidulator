@@ -3135,6 +3135,38 @@
         <div class="hint" data-i18n="hintParticlesMove">Motion moves the attractor or the spawn point around where you placed it (the small cross): Orbit circles it, Wander roams, Shape traces a polygon. Size is how far it strays, as a share of the room. A negative rate turns Orbit and Shape the other way. Direction spin turns the continuous spawn's direction, like a sprinkler.</div>
 
         <div class="subgrid" style="margin-top:8px;">
+          <label data-i18n="ringEmitters">Emitters</label>
+          <div class="stepper">
+            <button class="btn step-btn" id="particlesEmDown">&#9660;</button>
+            <span class="step-val" id="particlesEmVal">1</span>
+            <button class="btn step-btn" id="particlesEmUp">&#9650;</button>
+          </div>
+          <label data-i18n="geometric">Geometric</label>
+          <button class="btn" id="particlesGeoToggle">On</button>
+          <label data-i18n="alignLabel">Align</label>
+          <div class="btn-row">
+            <button class="btn" id="particlesCenterBtn" data-i18n="centerShort">Center</button>
+            <button class="btn" id="particlesUprightBtn" data-i18n="alignRot">Upright</button>
+          </div>
+          <label class="clickable" data-reset="particlesRot" data-i18n="clusterRotation">Rotation (°)</label>
+          <div class="ctrl-row">
+            <input id="particlesRot" type="range" min="0" max="360" step="0.1" value="0">
+            <input id="particlesRotNum" type="number" min="0" max="360" step="1" value="0">
+          </div>
+          <label class="clickable" data-reset="particlesSpin" data-i18n="clusterSpin">Spin (°/s)</label>
+          <div class="ctrl-row">
+            <input id="particlesSpin" type="range" min="-180" max="180" step="0.1" value="0">
+            <input id="particlesSpinNum" type="number" min="-180" max="180" step="1" value="0">
+          </div>
+          <label data-i18n="particlesSpawnAim">Aim</label>
+          <select id="particlesSpawnAim">
+            <option value="fixed" data-i18n="particlesAimFixed">Same for all</option>
+            <option value="radial" data-i18n="particlesAimRadial">From centre</option>
+          </select>
+        </div>
+        <div class="hint" data-i18n="hintParticlesFormation">Several spawn points share the continuous spawn between them, taking turns, and Drop drops at each one. Geometric keeps them a regular shape around the room's centre, like the wave field's emitters. With Aim set to From centre, each point's direction is measured from the centre outward, so 0° sprays out from every point and 180° sprays in.</div>
+
+        <div class="subgrid" style="margin-top:8px;">
           <label class="clickable" data-reset="particlesBurstCount" data-i18n="particlesBurstCount">Drop count</label>
           <div class="ctrl-row">
             <input id="particlesBurstCount" type="range" min="1" max="500" step="1" value="60">
@@ -4084,7 +4116,12 @@
       activeGroup: 0,          // which group new particles are currently assigned to — pick your colour, then drop a batch, like choosing a paint before a brush stroke
       scheme: 'rainbow',       // palette scheme (generatePalette) seeding S.particles.palette, one colour per group
       palette: [{ h: 0, s: 80, l: 55 }],
-      emittersNorm: [{ nx: 0.5, ny: 0.72 }] // draggable continuous-spawn point, same nx/ny room-normalized convention as every other mode's emitters
+      // Spawn-point formation, same as the wave field's: geometric keeps the
+      // points a regular polygon around the room centre, rot/spin turn it.
+      // spawnAim 'radial' adds each point's angle from the room centre to
+      // the spawn/launch direction (0 = outward, 180 = inward).
+      geometric: true, rot: 0, spin: 0, spawnAim: 'fixed',
+      emittersNorm: [{ nx: 0.5, ny: 0.72 }] // draggable continuous-spawn point(s), same nx/ny room-normalized convention as every other mode's emitters
     },
     // Width wave effect (sine wave along beam width)
     widthWave: {
@@ -5021,6 +5058,8 @@
     ['particles.emitMove', 'off', 'end'], ['particles.emitMoveRate', 0.2, 'end', -1, 1],
     ['particles.emitMoveSize', 0.5, 'end', 0, 1], ['particles.emitMoveSides', 3, 'end', 2, 12, true],
     ['particles.spawnSpin', 0, 'end', -360, 360],
+    ['particles.geometric', true, 'end'], ['particles.rot', 0, 'end', 0, 360], ['particles.spin', 0, 'end', -180, 180],
+    ['particles.spawnAim', 'fixed', 'end'],
     ['particles.bounciness', 0.8, 'end'], ['particles.friction', 0.15, 'end'],
     ['particles.spawnRate', 0, 'end', 0, 200], ['particles.spawnSpeed', [60, 160], 'end'],
     ['particles.spawnSpread', 3, 'end'], ['particles.spawnAngle', 0, 'end'], ['particles.spawnCone', 360, 'end'],
@@ -5115,6 +5154,7 @@
     for (const k of ['attractMove', 'emitMove']) {
       if (out.particles && !PARTICLE_MOVE_MODES.includes(out.particles[k] ?? 'off')) out.particles[k] = 'off';
     }
+    if (out.particles && !['fixed', 'radial'].includes(out.particles.spawnAim ?? 'fixed')) out.particles.spawnAim = 'fixed';
     if (out.polygonType !== undefined && !SCENE_POLYGON_TYPES.includes(out.polygonType)) out.polygonType = 'circle';
     return out;
   }
@@ -7727,6 +7767,8 @@ void main() {
   // S.particles.maxCount, oldest evicted first, same policy as liveRings.
   let liveParticles = [];
   let particleSpawnClock = 0;  // fractional-particle accumulator for continuous spawn
+  let particleEmitNext = 0;    // round-robin index: which spawn point gets the next continuous spawn
+  let particleLastMoved = 0;   // most recently dragged spawn point (geo anchor)
   let particleEmitters = [];   // px positions derived from S.particles.emittersNorm
   let fieldEmitters = [];    // px positions derived from S.field.emittersNorm
   let fieldLastMoved = 0;
@@ -7827,10 +7869,20 @@ void main() {
   // offset, kept inside the room. particleEmitterHome is the placed point,
   // for the drag and the overlay's home marker.
   let particleEmitterHome = [];
+  // Degrees added to the spawn/launch direction at each point: 0 for
+  // spawnAim 'fixed'; with 'radial', the placed point's angle from the room
+  // centre, so a formation sprays symmetrically (0 = outward, 180 = inward).
+  let particleEmitterAim = [];
   function updateParticleEmitters() {
     particleEmitterHome = normToRoomPx(S.particles.emittersNorm);
     particleEmitters = particleEmitterHome;
     const P = S.particles;
+    if (P.spawnAim === 'radial') {
+      const c = roomCenter();
+      particleEmitterAim = particleEmitterHome.map(h => Math.atan2(h.y - c.y, h.x - c.x) * 180 / Math.PI);
+    } else {
+      particleEmitterAim = particleEmitterHome.map(() => 0);
+    }
     if (P.emitMove && P.emitMove !== 'off') {
       const off = particleMoverOffset(emitMover, P.emitMoveSize);
       particleEmitters = particleEmitterHome.map(h => constrainToRoom({ x: h.x + off.x, y: h.y + off.y }));
@@ -8072,6 +8124,13 @@ void main() {
     }
     if (P.spawnSpin) {
       particleSpinDeg = (particleSpinDeg + P.spawnSpin * Math.min(dtSec, 0.1)) % 360;
+    }
+    // Formation spin, as the wave field's: turns the placed points
+    // themselves around the room centre (persisted, like field.rot).
+    if (P.spin && P.emittersNorm.length > 1) {
+      const d = P.spin * Math.min(dtSec, 0.1);
+      rotateFormationBy(P.emittersNorm, d);
+      P.rot = ((P.rot + d) % 360 + 360) % 360;
     }
   }
 
@@ -8337,10 +8396,10 @@ void main() {
   // the particles start at rest (speed range [0, 0]) and only gravity moves
   // them; Start spread still applies, so they aren't identical copies.
   const DROP_AT_REST = { spawnSpeed: [0, 0], spawnAngle: 0, spawnCone: 0 };
-  function dropParticleBurst(x, y) {
+  function dropParticleBurst(x, y, aimDeg = 0) {
     const P = S.particles;
     const launch = P.dropLaunch
-      ? { spawnSpeed: P.dropSpeed, spawnAngle: P.dropAngle, spawnCone: P.dropCone }
+      ? { spawnSpeed: P.dropSpeed, spawnAngle: P.dropAngle + aimDeg, spawnCone: P.dropCone }
       : DROP_AT_REST;
     for (let i = 0; i < P.burstCount; i++) spawnParticle(x, y, undefined, launch);
   }
@@ -8360,13 +8419,21 @@ void main() {
     }
     if (S.particles.spawnRate > 0) {
       particleSpawnClock += S.particles.spawnRate * dtSec;
-      const src = particleEmitters[0] || { x: 0, y: 0 };
-      const P = S.particles;
-      // Direction spin turns only the continuous spawn, never the slider value
-      const launch = P.spawnSpin
-        ? { spawnSpeed: P.spawnSpeed, spawnAngle: P.spawnAngle + particleSpinDeg, spawnCone: P.spawnCone }
-        : undefined;
-      while (particleSpawnClock >= 1) { particleSpawnClock -= 1; spawnParticle(src.x, src.y, undefined, launch); }
+      const P = S.particles, n = particleEmitters.length;
+      // spawnRate is the total: with several spawn points they take turns,
+      // so adding points doesn't multiply the load. Direction spin and the
+      // radial aim turn only the launch, never the slider value.
+      while (particleSpawnClock >= 1 && n) {
+        particleSpawnClock -= 1;
+        const i = particleEmitNext++ % n;
+        // (spin 0 ignores particleSpinDeg's leftover angle: back to spawnAngle)
+        const src = particleEmitters[i], turn = (P.spawnSpin ? particleSpinDeg : 0) + (particleEmitterAim[i] || 0);
+        const launch = turn
+          ? { spawnSpeed: P.spawnSpeed, spawnAngle: P.spawnAngle + turn, spawnCone: P.spawnCone }
+          : undefined;
+        spawnParticle(src.x, src.y, undefined, launch);
+      }
+      if (!n) particleSpawnClock = 0;
     }
     for (const p of liveParticles) advanceParticle(p, dtSec);
   }
@@ -10422,6 +10489,10 @@ void main() {
         S.particles.attractNorm = a[0];
       } else {
         writeNormFromPx(S.particles.emittersNorm, S.particleDraggingIdx, home);
+        particleLastMoved = S.particleDraggingIdx;
+        if (S.particles.geometric && S.particles.emittersNorm.length > 1) {
+          arrangeFormationGeometric(S.particles.emittersNorm, S.particleDraggingIdx);
+        }
       }
       return;
     }
@@ -11516,6 +11587,7 @@ void main() {
     ['particlesEmitMoveSize', 'emitMoveSize', 0, 1],
     ['particlesEmitMoveSides', 'emitMoveSides', 2, 12, true],
     ['particlesSpawnSpin', 'spawnSpin', -360, 360],
+    ['particlesSpin', 'spin', -180, 180],
   ].map(([id, key, min, max, int]) => ({ key, min, max, int, el: _el(id), num: _el(id + 'Num') }));
   for (const pr of PARTICLE_PAIRS) {
     const set = (from, to) => {
@@ -11551,6 +11623,44 @@ void main() {
       syncParticleMoveUI();
     });
   }
+
+  // Spawn-point formation: the wave field's controls, on S.particles
+  const particlesRotEl = _el('particlesRot'), particlesRotNumEl = _el('particlesRotNum');
+  const particlesSpawnAimEl = _el('particlesSpawnAim');
+  function syncParticleFormationUI() {
+    const P = S.particles;
+    _el('particlesEmVal').textContent = P.emittersNorm.length;
+    const gt = _el('particlesGeoToggle');
+    gt.textContent = P.geometric ? 'On' : 'Off';
+    gt.style.borderColor = P.geometric ? 'var(--accent)' : '';
+    particlesRotEl.value = particlesRotNumEl.value = Math.round(P.rot || 0);
+    particlesSpawnAimEl.value = P.spawnAim === 'radial' ? 'radial' : 'fixed';
+  }
+  function particlesRotateTo(deg) {
+    const P = S.particles;
+    deg = isFinite(deg) ? clamp(deg, 0, 360) : 0;
+    rotateFormationBy(P.emittersNorm, deg - (P.rot || 0));
+    P.rot = deg;
+  }
+  _on(particlesRotEl, 'input', () => { particlesRotateTo(parseFloat(particlesRotEl.value)); particlesRotNumEl.value = Math.round(S.particles.rot); });
+  _on(particlesRotNumEl, 'input', () => { particlesRotateTo(parseFloat(particlesRotNumEl.value)); particlesRotEl.value = S.particles.rot; });
+  function setParticleEmitterCount(n) {
+    const P = S.particles;
+    setFormationCount(P.emittersNorm, n, P.geometric, particleLastMoved);
+    if (particleLastMoved >= P.emittersNorm.length) particleLastMoved = 0;
+    syncParticleFormationUI(); requestAutosave();
+  }
+  _on(_el('particlesEmUp'), 'click', () => setParticleEmitterCount(S.particles.emittersNorm.length + 1));
+  _on(_el('particlesEmDown'), 'click', () => setParticleEmitterCount(S.particles.emittersNorm.length - 1));
+  _on(_el('particlesGeoToggle'), 'click', () => {
+    const P = S.particles;
+    P.geometric = !P.geometric;
+    if (P.geometric) arrangeFormationGeometric(P.emittersNorm, particleLastMoved < P.emittersNorm.length ? particleLastMoved : 0);
+    syncParticleFormationUI(); requestAutosave();
+  });
+  _on(_el('particlesCenterBtn'), 'click', () => { centerFormation(S.particles.emittersNorm); requestAutosave(); });
+  _on(_el('particlesUprightBtn'), 'click', () => { uprightFormation(S.particles.emittersNorm, particleLastMoved); requestAutosave(); });
+  _on(particlesSpawnAimEl, 'change', () => { S.particles.spawnAim = particlesSpawnAimEl.value === 'radial' ? 'radial' : 'fixed'; });
 
   // Growing/shrinking the group COUNT uses the deterministic per-index
   // colour (no randomness) so existing groups keep their colour and only
@@ -11610,6 +11720,7 @@ void main() {
     particlesDropConeEl.value = particlesDropConeNumEl.value = S.particles.dropCone;
     particlesDropSpeedDR.sync();
     syncParticleMoveUI();
+    syncParticleFormationUI();
     ensureParticlePaletteSize(S.particles.groups);
     rebuildParticleGroupSwatches();
   }
@@ -11669,9 +11780,9 @@ void main() {
     rebuildParticleGroupSwatches();
   });
   _on(particlesDropBtn, 'click', () => {
+    // A drop at every spawn point, like the field's ripple button
     updateParticleEmitters();
-    const src = particleEmitters[0] || { x: 0, y: 0 };
-    dropParticleBurst(src.x, src.y);
+    particleEmitters.forEach((src, i) => dropParticleBurst(src.x, src.y, particleEmitterAim[i]));
   });
   _on(particlesClearBtn, 'click', () => { clearLiveParticles(); });
 
@@ -14280,6 +14391,10 @@ void main() {
       particlesAttractCenter: "Centre",
       particlesAttractMove: "Attractor motion",
       particlesEmitMove: "Spawn motion",
+      particlesSpawnAim: "Aim",
+      particlesAimFixed: "Same for all",
+      particlesAimRadial: "From centre",
+      hintParticlesFormation: "Several spawn points share the continuous spawn between them, taking turns, and Drop drops at each one. Geometric keeps them a regular shape around the room's centre, like the wave field's emitters. With Aim set to From centre, each point's direction is measured from the centre outward, so 0° sprays out from every point and 180° sprays in.",
       particlesMoveSize: "Motion size",
       particlesSpawnSpin: "Direction spin",
       hintParticlesMove: "Motion moves the attractor or the spawn point around where you placed it (the small cross): Orbit circles it, Wander roams, Shape traces a polygon. Size is how far it strays, as a share of the room. A negative rate turns Orbit and Shape the other way. Direction spin turns the continuous spawn's direction, like a sprinkler.",
@@ -14624,6 +14739,10 @@ void main() {
       particlesAttractCenter: "Centrar",
       particlesAttractMove: "Movimiento del atractor",
       particlesEmitMove: "Movimiento del origen",
+      particlesSpawnAim: "Dirección",
+      particlesAimFixed: "Igual para todos",
+      particlesAimRadial: "Desde el centro",
+      hintParticlesFormation: "Varios puntos de origen se reparten el flujo continuo por turnos, y Soltar suelta en cada uno. Geométrico los mantiene en una forma regular alrededor del centro de la sala, como los emisores del campo de ondas. Con Dirección en Desde el centro, la dirección de cada punto se mide desde el centro hacia fuera: 0° rocía hacia fuera desde cada punto y 180° hacia dentro.",
       particlesMoveSize: "Tamaño del mov.",
       particlesSpawnSpin: "Giro de dirección",
       hintParticlesMove: "Movimiento desplaza el atractor o el punto de origen alrededor de donde lo colocaste (la pequeña cruz): Órbita gira a su alrededor, Errante vaga, Figura recorre un polígono. Tamaño es cuánto se aleja, como parte de la sala. Una velocidad negativa hace girar Órbita y Figura en el otro sentido. Giro de dirección hace girar la dirección del flujo continuo, como un aspersor.",
@@ -14968,6 +15087,10 @@ void main() {
       particlesAttractCenter: "Centrar",
       particlesAttractMove: "Movimento do atrator",
       particlesEmitMove: "Movimento da origem",
+      particlesSpawnAim: "Direção",
+      particlesAimFixed: "Igual para todos",
+      particlesAimRadial: "Do centro",
+      hintParticlesFormation: "Vários pontos de origem dividem o fluxo contínuo entre si, alternando, e Soltar solta em cada um. Geométrico os mantém numa forma regular em torno do centro da sala, como os emissores do campo de ondas. Com Direção em Do centro, a direção de cada ponto é medida do centro para fora: 0° espalha para fora de cada ponto e 180° para dentro.",
       particlesMoveSize: "Tamanho do mov.",
       particlesSpawnSpin: "Giro da direção",
       hintParticlesMove: "Movimento desloca o atrator ou o ponto de origem em torno de onde você o colocou (a pequena cruz): Órbita gira em volta, Errante passeia, Figura percorre um polígono. Tamanho é o quanto ele se afasta, como fração da sala. Uma velocidade negativa faz Órbita e Figura girarem no outro sentido. Giro da direção gira a direção do fluxo contínuo, como um aspersor.",
@@ -15312,6 +15435,10 @@ void main() {
       particlesAttractCenter: "Centrer",
       particlesAttractMove: "Mouvement de l'attracteur",
       particlesEmitMove: "Mouvement de la source",
+      particlesSpawnAim: "Visée",
+      particlesAimFixed: "Identique pour tous",
+      particlesAimRadial: "Depuis le centre",
+      hintParticlesFormation: "Plusieurs points d'émission se partagent le flux continu à tour de rôle, et Lâcher lâche à chacun d'eux. Géométrique les garde en forme régulière autour du centre de la pièce, comme les émetteurs du champ d'ondes. Avec Visée sur Depuis le centre, la direction de chaque point se mesure du centre vers l'extérieur : 0° projette vers l'extérieur depuis chaque point et 180° vers l'intérieur.",
       particlesMoveSize: "Taille du mouv.",
       particlesSpawnSpin: "Rotation de direction",
       hintParticlesMove: "Le mouvement déplace l'attracteur ou le point d'émission autour de l'endroit où vous l'avez placé (la petite croix) : Orbite tourne autour, Errance vagabonde, Figure parcourt un polygone. La taille indique jusqu'où il s'écarte, en part de la pièce. Une vitesse négative fait tourner Orbite et Figure dans l'autre sens. La rotation de direction fait tourner la direction de l'émission continue, comme un arroseur.",
@@ -16063,6 +16190,8 @@ void main() {
     particlesDropAngle: () => FACTORY.particles.dropAngle,
     particlesDropCone: () => FACTORY.particles.dropCone,
     particlesSpawnSpin: () => FACTORY.particles.spawnSpin,
+    particlesRot: () => 0,
+    particlesSpin: () => FACTORY.particles.spin,
     particlesAttractMoveRate: () => FACTORY.particles.attractMoveRate,
     particlesAttractMoveSize: () => FACTORY.particles.attractMoveSize,
     particlesAttractMoveSides: () => FACTORY.particles.attractMoveSides,
@@ -16690,6 +16819,7 @@ void main() {
       get particleMovers() {
         return { attract: { x: particleAttractX, y: particleAttractY, hx: particleAttractHomeX, hy: particleAttractHomeY },
                  emit: particleEmitters[0] && { x: particleEmitters[0].x, y: particleEmitters[0].y, hx: particleEmitterHome[0].x, hy: particleEmitterHome[0].y },
+                 emitters: particleEmitters.map(e => ({ x: e.x, y: e.y })),
                  spinDeg: particleSpinDeg };
       },
       stepMover, syncParticlesUI,

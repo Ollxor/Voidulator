@@ -825,6 +825,142 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     r.bad.emitMoveSides === 12 && r.bad.spawnSpin === 360, JSON.stringify(r.bad));
 }
 
+// ---- 19. Several spawn points in a formation, like the wave field's ----
+{
+  await page.evaluate(() => window.__setup({ shape: 'circle', particles: {
+    gravityStrength: 0, attractStrength: 0, friction: 0, bounciness: 1, spawnRate: 0, maxCount: 3000,
+    spawnSpread: 0, spawnCone: 0, spawnSpeed: [0, 0], spawnAngle: 0, spawnSpin: 0, attractMove: 'off', emitMove: 'off',
+    geometric: true, rot: 0, spin: 0, spawnAim: 'fixed', burstCount: 10, dropLaunch: false,
+    emittersNorm: [{ nx: 0.5, ny: 0.3 }] } }));
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, c = window.__center();
+    const click = id => document.getElementById(id).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const sel = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
+    const pts = () => { V.advanceParticles(0); return V.particleMovers.emitters; };
+    const shape = ps => {
+      const rs = ps.map(p => Math.hypot(p.x - c.x, p.y - c.y));
+      const sides = ps.map((p, i) => Math.hypot(p.x - ps[(i + 1) % ps.length].x, p.y - ps[(i + 1) % ps.length].y));
+      return { rSpread: Math.max(...rs) - Math.min(...rs), sideSpread: Math.max(...sides) - Math.min(...sides), r: rs[0] };
+    };
+    const out = {};
+    click('particlesEmUp'); click('particlesEmUp');
+    out.count = S.particles.emittersNorm.length;
+    out.label = document.getElementById('particlesEmVal').textContent;
+    out.tri = shape(pts());
+
+    // Continuous spawn takes turns: 60 particles → 20 at each point (speed 0, no forces, so they stay put)
+    S.particles.spawnRate = 60;
+    window.__sim(1);
+    S.particles.spawnRate = 0;
+    const em = pts();
+    out.perPoint = em.map(e => V.liveParticles.filter(p => Math.hypot(p.x - e.x, p.y - e.y) < 0.5).length);
+    out.total = V.liveParticles.length;
+
+    // Aim From centre: each particle leaves along centre→point (0°), or back toward the centre (180°)
+    const aimCos = angle => {
+      V.clearLiveParticles();
+      Object.assign(S.particles, { spawnAngle: angle, spawnSpeed: [100, 100], spawnRate: 30 });
+      V.advanceParticles(1 / 60); V.advanceParticles(1 / 60);
+      for (let i = 0; i < 6; i++) V.advanceParticles(1 / 60);
+      S.particles.spawnRate = 0;
+      // compare each launch to the direction of the point it came from
+      let worst = 1;
+      for (const p of V.liveParticles) {
+        const e = em.reduce((a, b) => Math.hypot(p.x - a.x, p.y - a.y) < Math.hypot(p.x - b.x, p.y - b.y) ? a : b);
+        const ox = e.x - c.x, oy = e.y - c.y;
+        worst = Math.min(worst, (p.vx * ox + p.vy * oy) / (Math.hypot(p.vx, p.vy) * Math.hypot(ox, oy)));
+      }
+      return { worst, n: V.liveParticles.length };
+    };
+    sel('particlesSpawnAim', 'radial');
+    out.aimOut = aimCos(0);
+    out.aimIn = aimCos(180);
+    sel('particlesSpawnAim', 'fixed');
+    const fixed = aimCos(0);
+    out.fixedAllRight = V.liveParticles.every(p => p.vx > 99.999 && Math.abs(p.vy) < 1e-6);
+    V.clearLiveParticles();
+    Object.assign(S.particles, { spawnSpeed: [0, 0], spawnAngle: 0 });
+
+    // Drop drops a burst at every point
+    click('particlesDropBtn');
+    out.dropPerPoint = em.map(e => V.liveParticles.filter(p => Math.hypot(p.x - e.x, p.y - e.y) < 0.5).length);
+    V.clearLiveParticles();
+
+    // Spin turns the formation 90° in 1 s, keeping its shape and radius; rot follows
+    const a0 = Math.atan2(em[0].y - c.y, em[0].x - c.x);
+    S.particles.spin = 90;
+    window.__sim(1);
+    S.particles.spin = 0;
+    const sp = pts();
+    let da = (Math.atan2(sp[0].y - c.y, sp[0].x - c.x) - a0) * 180 / Math.PI;
+    da = ((da % 360) + 540) % 360 - 180;
+    out.spin = { da, rot: S.particles.rot, ...shape(sp), r0: out.tri.r };
+    // Manual rotation back to 0 through the slider
+    const rs = document.getElementById('particlesRot'); rs.value = 0; rs.dispatchEvent(new Event('input', { bubbles: true }));
+    const back = pts();
+    out.rotBack = Math.hypot(back[0].x - em[0].x, back[0].y - em[0].y);
+
+    // Persistence, old scenes, sanitizing
+    Object.assign(S.particles, { rot: 33, spin: -20, spawnAim: 'radial', geometric: false });
+    const saved = V.captureScene();
+    Object.assign(S.particles, { rot: 0, spin: 0, spawnAim: 'fixed', geometric: true });
+    S.particles.emittersNorm = [{ nx: 0.5, ny: 0.5 }];
+    V.applySceneInstant(saved);
+    out.trip = [S.particles.emittersNorm.length, S.particles.rot, S.particles.spin, S.particles.spawnAim, S.particles.geometric,
+      document.getElementById('particlesEmVal').textContent, document.getElementById('particlesSpawnAim').value,
+      document.getElementById('particlesGeoToggle').textContent];
+    V.applySceneInstant(V.sanitizeScene({ particles: { attractStrength: 0 } }));
+    out.oldScene = [S.particles.emittersNorm.length, S.particles.rot, S.particles.spin, S.particles.spawnAim, S.particles.geometric];
+    out.bad = V.sanitizeScene({ particles: { spawnAim: 'sideways', spin: 1e6, rot: -5 } }).particles;
+    return out;
+  });
+  ok('two ▲ clicks make 3 spawn points in an equilateral triangle about the centre',
+    r.count === 3 && r.label === '3' && r.tri.rSpread < 1 && r.tri.sideSpread < 1, JSON.stringify(r.tri));
+  ok('continuous spawn takes turns: 60/s over 3 points = 20 each, total unchanged',
+    r.total === 60 && r.perPoint.every(n => n === 20), JSON.stringify(r.perPoint));
+  ok('Aim From centre: 0° sprays out from each point, 180° sprays in; Same for all keeps one direction',
+    r.aimOut.worst > 0.9999 && r.aimIn.worst < -0.9999 && r.aimOut.n > 0 && r.fixedAllRight,
+    JSON.stringify([r.aimOut, r.aimIn, r.fixedAllRight]));
+  ok('Drop drops a full burst at every point', r.dropPerPoint.every(n => n === 10), JSON.stringify(r.dropPerPoint));
+  ok('formation spin turns it 90° in 1 s, shape and radius kept; the Rotation slider turns it back',
+    Math.abs(r.spin.da - 90) < 0.5 && Math.abs(r.spin.rot - 90) < 0.5 && r.spin.sideSpread < 1 && Math.abs(r.spin.r - r.spin.r0) < 1 && r.rotBack < 1,
+    JSON.stringify([r.spin, r.rotBack]));
+  ok('formation settings round-trip with the UI; old scenes get one point, defaults',
+    JSON.stringify(r.trip) === JSON.stringify([3, 33, -20, 'radial', false, '3', 'radial', 'Off']) &&
+    JSON.stringify(r.oldScene) === JSON.stringify([1, 0, 0, 'fixed', true]), JSON.stringify([r.trip, r.oldScene]));
+  ok('sanitizeScene: bad aim → fixed, spin and rot clamped',
+    r.bad.spawnAim === 'fixed' && r.bad.spin === 180 && r.bad.rot === 0, JSON.stringify(r.bad));
+
+  // Dragging one point with Geometric on carries the others (real mouse)
+  await page.evaluate(() => {
+    const S = window.Voidulator.S;
+    S.showEmitter = true;
+    const w = document.getElementById('welcomeModal'); if (w) w.style.display = 'none';
+    Object.assign(S.particles, { geometric: true, emittersNorm: [{ nx: 0.5, ny: 0.3 }, { nx: 0.5, ny: 0.5 }, { nx: 0.5, ny: 0.5 }], attractStrength: 0 });
+    document.getElementById('particlesGeoToggle').click(); document.getElementById('particlesGeoToggle').click();
+  });
+  const g = await page.evaluate(() => {
+    const V = window.Voidulator; V.advanceParticles(0);
+    const rect = document.getElementById('overlay').getBoundingClientRect(), e = V.particleMovers.emitters[0];
+    return { x: rect.left + e.x, y: rect.top + e.y, R: window.__center().R };
+  });
+  await page.mouse.move(g.x, g.y);
+  await page.mouse.down();
+  await page.mouse.move(g.x + g.R * 0.25, g.y + g.R * 0.1, { steps: 5 });
+  await page.mouse.up();
+  const gd = await page.evaluate(() => {
+    const V = window.Voidulator, c = window.__center(); V.advanceParticles(0);
+    const ps = V.particleMovers.emitters;
+    const rs = ps.map(p => Math.hypot(p.x - c.x, p.y - c.y));
+    const sides = ps.map((p, i) => Math.hypot(p.x - ps[(i + 1) % 3].x, p.y - ps[(i + 1) % 3].y));
+    return { rs, sides, n: V.liveParticles.length };
+  });
+  ok('dragging one point with Geometric on carries the formation (still equilateral, no drop fired)',
+    Math.max(...gd.sides) - Math.min(...gd.sides) < 1 && Math.max(...gd.rs) - Math.min(...gd.rs) < 1 && gd.n === 0,
+    JSON.stringify(gd));
+  await page.evaluate(() => { window.Voidulator.S.particles.emittersNorm = [{ nx: 0.5, ny: 0.72 }]; });
+}
+
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
 
 await browser.close();

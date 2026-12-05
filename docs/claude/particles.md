@@ -69,7 +69,17 @@ The user's wish: "program gravity to move around" and "program the emitter dot t
 - **The particle markers drag by pointer movement, not to the pointer** (`particleDragGrab`): you grab the marker where it is, which with a mover on is away from its home, and snapping home to the pointer would jump it.
 - The rate/size/sides rows are hidden while the mode is Off, so their 12 inputs are in ui-gates' `REACHABILITY_EXEMPT`. Their labels were checked by hand with the rows shown: 0 px clipped in all four languages. The slider/number pairs are bound from one table (`PARTICLE_PAIRS`), a first step toward roadmap item 5's table-driven binding.
 - Tested in `particles-spread.mjs` §18 (orbit radius and direction, triangle apothem/corner ratio, wander bounds, pull follows the moving point, spawns stay in the room at size 1, spin rate, replay, round-trip, old scenes load with movers off, sanitize). Mutation check: dropping the `constrainToRoom` or pinning the attractor to its home makes 3 of these fail.
-- Not done yet (rest of roadmap item 3): multiple spawn points via the formation helpers.
+
+### Several spawn points in a formation (2026-12-05)
+
+Finishes roadmap item 3: the spawn point is now a formation with the wave field's controls (Emitters stepper, Geometric, Center/Upright, Rotation, Spin), on `S.particles.geometric/rot/spin` and the existing `emittersNorm` array (it was always an array, but only `[0]` was used). All the shared formation helpers are reused as-is. New `spawnAim`: `'fixed'` (one direction for all) or `'radial'` (each point adds its home angle from `roomCenter()`, so 0° sprays outward and 180° inward; applies to the continuous spawn and to Drop's Launch direction).
+
+- **`spawnRate` is the total, not per point**: the continuous spawn takes turns round-robin (`particleEmitNext`), so adding points never multiplies the load or the `maxCount` churn. With one point it's bit-for-bit the old path.
+- **Drop drops a full `burstCount` at every point** (like the field's ripple button). A click in empty room space still drops once, at the click, with no aim.
+- **Formation spin advances in `stepParticleMovers()`, not `loopBody`** (the field does it in `loopBody`), so `advanceParticles()` alone drives it and the headless tests see it. Like the field, it rewrites the persisted `emittersNorm` and `rot`; the mover offset (`emitMove`) still moves the whole formation together on top of that.
+- **Bug caught by the test**: the first version added `particleSpinDeg` whenever it was nonzero, so after Direction spin was set back to 0 the spawn stayed turned by the leftover angle. The old code only used it while `spawnSpin` was on; that rule is kept. §19 runs after §18 leaves a ~90° leftover, so it covers this.
+- Debug handle: `Voidulator.particleMovers.emitters` lists every spawn point's px position this frame.
+- Tested in `particles-spread.mjs` §19: ▲ twice gives an equilateral triangle, 60/s gives exactly 20 per point, radial aim (cos ±1 at 0°/180°), Drop at each point, spin 90° in 1 s keeping the shape plus the Rotation slider back to 0, round-trip with the UI, old scenes give one point with defaults, sanitize, and a real mouse drag with Geometric on that keeps the triangle equilateral.
 
 ### Spawn similarity: exactly three sources of difference (v1.67)
 
