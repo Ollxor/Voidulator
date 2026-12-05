@@ -26,6 +26,11 @@ Multi file test/
 Voidulator working*.html
 index (*.html
 
+# Pre-launch prototype and v1.60 menu design handoff (kept locally, in git history;
+# untracked so GitHub Pages stops serving them)
+Voidulator.html
+UI/
+
 # Old working copies
 *.bak
 *.backup
