@@ -3046,6 +3046,32 @@
           </select>
           <label data-i18n="particlesAttractPos">Attractor position</label>
           <button class="btn" id="particlesAttractCenterBtn" data-i18n="particlesAttractCenter">Centre</button>
+          <label data-i18n="particlesAttractMove">Attractor motion</label>
+          <select id="particlesAttractMove">
+            <option value="off" data-i18n="driftOff">Off</option>
+            <option value="orbit" data-i18n="driftOrbit">Orbit</option>
+            <option value="wander" data-i18n="driftWander">Wander</option>
+            <option value="shape" data-i18n="driftShape">Shape</option>
+          </select>
+        </div>
+        <div class="subgrid" id="particlesAttractMoveRow">
+          <label class="clickable" data-reset="particlesAttractMoveRate" data-i18n="driftRate">Motion rate</label>
+          <div class="ctrl-row">
+            <input id="particlesAttractMoveRate" type="range" min="-1" max="1" step="0.01" value="0.2">
+            <input id="particlesAttractMoveRateNum" type="number" min="-1" max="1" step="0.01" value="0.2">
+          </div>
+          <label class="clickable" data-reset="particlesAttractMoveSize" data-i18n="particlesMoveSize">Motion size</label>
+          <div class="ctrl-row">
+            <input id="particlesAttractMoveSize" type="range" min="0" max="1" step="0.01" value="0.5">
+            <input id="particlesAttractMoveSizeNum" type="number" min="0" max="1" step="0.01" value="0.5">
+          </div>
+          <label class="clickable" id="lblParticlesAttractMoveSides" data-reset="particlesAttractMoveSides" data-i18n="driftSides">Shape sides</label>
+          <div class="ctrl-row" id="particlesAttractMoveSidesRow">
+            <input id="particlesAttractMoveSides" type="range" min="2" max="12" step="1" value="3">
+            <input id="particlesAttractMoveSidesNum" type="number" min="2" max="12" step="1" value="3">
+          </div>
+        </div>
+        <div class="subgrid">
           <label class="clickable" data-reset="particlesBounciness" data-i18n="particlesBounciness">Bounciness</label>
           <input id="particlesBounciness" type="range" min="0" max="1" step="0.01" value="0.8">
           <label class="clickable" data-reset="particlesFriction" data-i18n="particlesFriction">Friction</label>
@@ -3076,7 +3102,37 @@
             <input id="particlesSpawnSpread" type="range" min="0" max="40" step="0.1" value="3">
             <input id="particlesSpawnSpreadNum" type="number" min="0" max="40" step="0.1" value="3">
           </div>
+          <label class="clickable" data-reset="particlesSpawnSpin" data-i18n="particlesSpawnSpin">Direction spin</label>
+          <div class="ctrl-row">
+            <input id="particlesSpawnSpin" type="range" min="-360" max="360" step="1" value="0">
+            <input id="particlesSpawnSpinNum" type="number" min="-360" max="360" step="1" value="0">
+          </div>
+          <label data-i18n="particlesEmitMove">Spawn motion</label>
+          <select id="particlesEmitMove">
+            <option value="off" data-i18n="driftOff">Off</option>
+            <option value="orbit" data-i18n="driftOrbit">Orbit</option>
+            <option value="wander" data-i18n="driftWander">Wander</option>
+            <option value="shape" data-i18n="driftShape">Shape</option>
+          </select>
         </div>
+        <div class="subgrid" id="particlesEmitMoveRow">
+          <label class="clickable" data-reset="particlesEmitMoveRate" data-i18n="driftRate">Motion rate</label>
+          <div class="ctrl-row">
+            <input id="particlesEmitMoveRate" type="range" min="-1" max="1" step="0.01" value="0.2">
+            <input id="particlesEmitMoveRateNum" type="number" min="-1" max="1" step="0.01" value="0.2">
+          </div>
+          <label class="clickable" data-reset="particlesEmitMoveSize" data-i18n="particlesMoveSize">Motion size</label>
+          <div class="ctrl-row">
+            <input id="particlesEmitMoveSize" type="range" min="0" max="1" step="0.01" value="0.5">
+            <input id="particlesEmitMoveSizeNum" type="number" min="0" max="1" step="0.01" value="0.5">
+          </div>
+          <label class="clickable" id="lblParticlesEmitMoveSides" data-reset="particlesEmitMoveSides" data-i18n="driftSides">Shape sides</label>
+          <div class="ctrl-row" id="particlesEmitMoveSidesRow">
+            <input id="particlesEmitMoveSides" type="range" min="2" max="12" step="1" value="3">
+            <input id="particlesEmitMoveSidesNum" type="number" min="2" max="12" step="1" value="3">
+          </div>
+        </div>
+        <div class="hint" data-i18n="hintParticlesMove">Motion moves the attractor or the spawn point around where you placed it (the small cross): Orbit circles it, Wander roams, Shape traces a polygon. Size is how far it strays, as a share of the room. A negative rate turns Orbit and Shape the other way. Direction spin turns the continuous spawn's direction, like a sprinkler.</div>
 
         <div class="subgrid" style="margin-top:8px;">
           <label class="clickable" data-reset="particlesBurstCount" data-i18n="particlesBurstCount">Drop count</label>
@@ -3997,6 +4053,17 @@
       attractStrength: 0,   // px/s^2 toward attractNorm, signed (negative pushes away); see particleGravity() for what it means per falloff
       attractFalloff: 'inverse', // constant | spring | inverse (softened 1/r^2, orbits)
       attractNorm: null,    // {nx, ny} room-normalized like emittersNorm, or null = the room's own centre (follows the room as it changes)
+      // Movers (stepMover, shared with the trail drift): the attractor and the
+      // spawn point can circle/wander/trace a polygon around where they were
+      // placed. Size is the radius as a fraction of the room's inradius.
+      attractMove: 'off',   // off | orbit | wander | shape
+      attractMoveRate: 0.2, // -1..1 (orbit/shape: sign = direction; wander uses |rate|)
+      attractMoveSize: 0.5, // 0..1 of the room's inradius
+      attractMoveSides: 3,  // 2..12, shape mode only
+      emitMove: 'off',
+      emitMoveRate: 0.2,
+      emitMoveSize: 0.5,
+      emitMoveSides: 3,
       bounciness: 0.8,      // velocity fraction kept per wall bounce (0 = sticks, 1 = perfectly elastic)
       friction: 0.15,       // per-second exponential velocity damping (air drag)
       spawnRate: 0,         // continuous spawn, particles/sec (0 = off)
@@ -4004,6 +4071,7 @@
       spawnSpread: 3,        // px — radius of the random position jitter at spawn. 0 means every particle starts at the EXACT same point, which is the whole point of the control: with the direction cone narrow too, a drop of 200 renders as one dot and only separates later, from the room's own geometry rather than from any staged offset.
       spawnAngle: 0,         // deg — base emission direction (0 = +x, to the right)
       spawnCone: 360,        // deg — full angular width of the emission cone around spawnAngle. 360 = uniformly random in every direction (v1.66's only behaviour).
+      spawnSpin: 0,          // deg/s — continuous spawn's direction turns this fast (a sprinkler); runtime angle in particleSpinDeg, never written back to spawnAngle
       burstCount: 60,        // particles released by one click/drop
       // Drops (a click in the room, the Drop button). Launch off = they start
       // at rest and just fall; on = thrown with these, which are separate from
@@ -4229,63 +4297,89 @@
   const DRIFT_SHAPE_SPS  = 0.6;  // polygon edges traversed/sec at rate 1
   const DRIFT_SHAPE_ROT  = 0.25; // polygon self-rotation, rad/sec at rate 1
 
-  function updateTrailDrift(dtSec) {
-    const T = S.trails;
-    if (!T || !T.driftMode || T.driftMode === 'off') return;
-    const rate = clamp(T.driftRate ?? 0.15, 0, 1);
+  // A "mover": a dot moving on a normalised [-1,1] pad, in one of three
+  // patterns. Shared by the trail drift (below) and the Particles attractor
+  // and spawn point (stepParticleMovers). st holds its runtime state
+  // {px, py, heading, phase, shapeRot}; rate is 0..1 for wander and signed
+  // (-1..1, negative = the other way round) for orbit and shape. Deterministic:
+  // the wander noise is a function of st.phase, no rand().
+  function stepMover(st, mode, rate, sides, dtSec) {
     const dt = Math.min(dtSec, 0.1); // a tab-restore spike must not teleport the dot
 
-    if (T.driftMode === 'orbit') {
+    if (mode === 'orbit') {
       // Steady circle around the pad edge.
-      T.driftHeading += DRIFT_ORBIT_DPS * rate * dt * Math.PI / 180;
-      T.driftPX = Math.cos(T.driftHeading);
-      T.driftPY = Math.sin(T.driftHeading);
+      st.heading += DRIFT_ORBIT_DPS * rate * dt * Math.PI / 180;
+      st.px = Math.cos(st.heading);
+      st.py = Math.sin(st.heading);
 
-    } else if (T.driftMode === 'shape') {
+    } else if (mode === 'shape') {
       // Trace an N-gon's perimeter, interpolating along each edge, with the
       // polygon slowly rotating so the figure never sits still. sides = 2
       // degenerates to a line, which is a genuinely useful sweep.
-      const sides = Math.max(2, Math.round(T.driftSides ?? 6));
-      T.driftPhase += DRIFT_SHAPE_SPS * rate * dt;
-      T.driftShapeRot += DRIFT_SHAPE_ROT * rate * dt;
-      const u = ((T.driftPhase % sides) + sides) % sides;
+      sides = Math.max(2, Math.round(sides ?? 6));
+      st.phase += DRIFT_SHAPE_SPS * rate * dt;
+      st.shapeRot += DRIFT_SHAPE_ROT * rate * dt;
+      const u = ((st.phase % sides) + sides) % sides;
       const i = Math.floor(u), f = u - i;
       const step = Math.PI * 2 / sides;
-      const a0 = i * step + T.driftShapeRot;
-      const a1 = (i + 1) * step + T.driftShapeRot;
-      T.driftPX = Math.cos(a0) + (Math.cos(a1) - Math.cos(a0)) * f;
-      T.driftPY = Math.sin(a0) + (Math.sin(a1) - Math.sin(a0)) * f;
+      const a0 = i * step + st.shapeRot;
+      const a1 = (i + 1) * step + st.shapeRot;
+      st.px = Math.cos(a0) + (Math.cos(a1) - Math.cos(a0)) * f;
+      st.py = Math.sin(a0) + (Math.sin(a1) - Math.sin(a0)) * f;
 
-    } else { // 'wander' — a steered particle roaming the whole pad
-      T.driftPhase += rate * dt;
+    } else if (mode === 'wander') { // a steered particle roaming the whole pad
+      rate = Math.abs(rate);
+      st.phase += rate * dt;
       // Noise drives the TURN RATE, not the heading, which is what gives a
       // smooth turn radius: the dot arcs into a new direction instead of
       // snapping to one. Driving the heading directly would also confine it
       // to the noise's bounded range rather than letting it go anywhere.
-      const turn = (smoothNoise(T.driftPhase) * 2 - 1) * DRIFT_TURN_DPS * rate * Math.PI / 180;
-      T.driftHeading += turn * dt;
+      const turn = (smoothNoise(st.phase) * 2 - 1) * DRIFT_TURN_DPS * rate * Math.PI / 180;
+      st.heading += turn * dt;
       // Slight speed variation from a separate, decorrelated noise stream, so
       // it accelerates and coasts rather than gliding at one constant rate.
-      const spd = DRIFT_SPEED * rate * (0.55 + 0.9 * smoothNoise(T.driftPhase * 0.7 + 31.7));
+      const spd = DRIFT_SPEED * rate * (0.55 + 0.9 * smoothNoise(st.phase * 0.7 + 31.7));
       // Containment: past the rim, ease the heading toward the centre. A
       // gradual steer keeps the turn radius smooth — bouncing off the edge
       // would put a hard corner in the path.
-      const r = Math.hypot(T.driftPX, T.driftPY);
+      const r = Math.hypot(st.px, st.py);
       if (r > DRIFT_RIM) {
-        const inward = Math.atan2(-T.driftPY, -T.driftPX);
-        let diff = inward - T.driftHeading;
+        const inward = Math.atan2(-st.py, -st.px);
+        let diff = inward - st.heading;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         const pull = clamp((r - DRIFT_RIM) / (1 - DRIFT_RIM), 0, 1);
-        T.driftHeading += diff * pull * DRIFT_HOME_TURN * dt;
+        st.heading += diff * pull * DRIFT_HOME_TURN * dt;
       }
-      T.driftPX += Math.cos(T.driftHeading) * spd * dt;
-      T.driftPY += Math.sin(T.driftHeading) * spd * dt;
+      st.px += Math.cos(st.heading) * spd * dt;
+      st.py += Math.sin(st.heading) * spd * dt;
       // Backstop: the steering above should keep it in, but clamp so a huge
       // dt or an extreme rate can never fling the dot off the pad.
-      const r2 = Math.hypot(T.driftPX, T.driftPY);
-      if (r2 > 1) { T.driftPX /= r2; T.driftPY /= r2; }
+      const r2 = Math.hypot(st.px, st.py);
+      if (r2 > 1) { st.px /= r2; st.py /= r2; }
     }
+    // Float hygiene for long sessions: these only feed cos/sin/mod.
+    if (Math.abs(st.heading) > 1e4) st.heading %= Math.PI * 2;
+    if (Math.abs(st.shapeRot) > 1e4) st.shapeRot %= Math.PI * 2;
+  }
+
+  // Particles' movers (attractor, spawn point). Runtime only, like
+  // liveParticles: not in S, so scenes, undo and autosave never capture a
+  // mid-flight position. Declared up here, before the scene loaders, so
+  // nothing reaches them in their temporal dead zone during startup.
+  const PARTICLE_MOVE_MODES = ['off', 'orbit', 'wander', 'shape'];
+  const newMoverState = () => ({ px: 0, py: 0, heading: 0, phase: 0, shapeRot: 0 });
+  const attractMover = newMoverState(), emitMover = newMoverState();
+  let particleSpinDeg = 0; // runtime turn added to spawnAngle by spawnSpin
+
+  function updateTrailDrift(dtSec) {
+    const T = S.trails;
+    if (!T || !T.driftMode || T.driftMode === 'off') return;
+    const rate = clamp(T.driftRate ?? 0.15, 0, 1);
+    const st = { px: T.driftPX, py: T.driftPY, heading: T.driftHeading, phase: T.driftPhase, shapeRot: T.driftShapeRot };
+    stepMover(st, T.driftMode, rate, T.driftSides ?? 6, dtSec);
+    T.driftPX = st.px; T.driftPY = st.py; T.driftHeading = st.heading;
+    T.driftPhase = st.phase; T.driftShapeRot = st.shapeRot;
 
     const amt = clamp(T.driftAmount ?? 0, 0, 0.02);
     T.fbDriftX = T.driftPX * amt;
@@ -4922,6 +5016,11 @@
     ['particles.maxCount', 600, 'end', 20, 3000, true],
     ['particles.gravityStrength', 500, 'end', 0, 2000], ['particles.gravityAngle', 90, 'end', 0, 360],
     ['particles.attractStrength', 0, 'end', -2000, 2000], ['particles.attractFalloff', 'inverse', 'end'],
+    ['particles.attractMove', 'off', 'end'], ['particles.attractMoveRate', 0.2, 'end', -1, 1],
+    ['particles.attractMoveSize', 0.5, 'end', 0, 1], ['particles.attractMoveSides', 3, 'end', 2, 12, true],
+    ['particles.emitMove', 'off', 'end'], ['particles.emitMoveRate', 0.2, 'end', -1, 1],
+    ['particles.emitMoveSize', 0.5, 'end', 0, 1], ['particles.emitMoveSides', 3, 'end', 2, 12, true],
+    ['particles.spawnSpin', 0, 'end', -360, 360],
     ['particles.bounciness', 0.8, 'end'], ['particles.friction', 0.15, 'end'],
     ['particles.spawnRate', 0, 'end', 0, 200], ['particles.spawnSpeed', [60, 160], 'end'],
     ['particles.spawnSpread', 3, 'end'], ['particles.spawnAngle', 0, 'end'], ['particles.spawnCone', 360, 'end'],
@@ -5012,6 +5111,9 @@
     }
     if (out.particles && !['constant', 'spring', 'inverse'].includes(out.particles.attractFalloff ?? 'inverse')) {
       out.particles.attractFalloff = 'inverse';
+    }
+    for (const k of ['attractMove', 'emitMove']) {
+      if (out.particles && !PARTICLE_MOVE_MODES.includes(out.particles[k] ?? 'off')) out.particles[k] = 'off';
     }
     if (out.polygonType !== undefined && !SCENE_POLYGON_TYPES.includes(out.polygonType)) out.polygonType = 'circle';
     return out;
@@ -7721,7 +7823,19 @@ void main() {
     if (geometric && n > 1) arrangeFormationGeometric(emittersNorm, anchorIdx < n ? anchorIdx : 0);
   }
   function updateFieldEmitters() { fieldEmitters = normToRoomPx(S.field.emittersNorm); }
-  function updateParticleEmitters() { particleEmitters = normToRoomPx(S.particles.emittersNorm); }
+  // The spawn point is where it was placed (emittersNorm) plus the mover's
+  // offset, kept inside the room. particleEmitterHome is the placed point,
+  // for the drag and the overlay's home marker.
+  let particleEmitterHome = [];
+  function updateParticleEmitters() {
+    particleEmitterHome = normToRoomPx(S.particles.emittersNorm);
+    particleEmitters = particleEmitterHome;
+    const P = S.particles;
+    if (P.emitMove && P.emitMove !== 'off') {
+      const off = particleMoverOffset(emitMover, P.emitMoveSize);
+      particleEmitters = particleEmitterHome.map(h => constrainToRoom({ x: h.x + off.x, y: h.y + off.y }));
+    }
+  }
 
   const randIn = (range) => range[0] + Math.random() * Math.max(0, range[1] - range[0]);
   // Migrates legacy scalar settings to [min,max] ranges
@@ -7918,14 +8032,46 @@ void main() {
   // Set once per frame by updateParticleAttractor(), not per particle:
   // normToRoomPx() scans the room bounds.
   let particleAttractX = 0, particleAttractY = 0;
+  let particleAttractHomeX = 0, particleAttractHomeY = 0; // where it was placed, before the mover
   function updateParticleAttractor() {
-    const an = S.particles.attractNorm;
+    const P = S.particles;
+    const an = P.attractNorm;
     if (an) {
       const p = normToRoomPx([an])[0];
-      particleAttractX = p.x; particleAttractY = p.y;
+      particleAttractHomeX = p.x; particleAttractHomeY = p.y;
     } else {
       ensureRoomInradius();
-      particleAttractX = roomInCx; particleAttractY = roomInCy;
+      particleAttractHomeX = roomInCx; particleAttractHomeY = roomInCy;
+    }
+    particleAttractX = particleAttractHomeX; particleAttractY = particleAttractHomeY;
+    if (P.attractMove && P.attractMove !== 'off') {
+      const off = particleMoverOffset(attractMover, P.attractMoveSize);
+      const q = constrainToRoom({ x: particleAttractHomeX + off.x, y: particleAttractHomeY + off.y });
+      particleAttractX = q.x; particleAttractY = q.y;
+    }
+  }
+
+  // ---- Movers for the attractor and the spawn point ----
+  // Both start at the pad's centre so
+  // turning Wander on starts from the placed point; Orbit and Shape start on
+  // their path, one radius away, because that is where the path is.
+  // (PARTICLE_MOVE_MODES, attractMover, emitMover, particleSpinDeg are
+  // declared next to stepMover, ahead of the scene loaders that use them.)
+  function particleMoverOffset(st, size) {
+    ensureRoomInradius();
+    const r = clamp(size ?? 0.5, 0, 1) * roomInradius;
+    return { x: st.px * r, y: st.py * r };
+  }
+  function stepParticleMovers(dtSec) {
+    const P = S.particles;
+    if (P.attractMove && P.attractMove !== 'off') {
+      stepMover(attractMover, P.attractMove, clamp(P.attractMoveRate ?? 0.2, -1, 1), P.attractMoveSides, dtSec);
+    }
+    if (P.emitMove && P.emitMove !== 'off') {
+      stepMover(emitMover, P.emitMove, clamp(P.emitMoveRate ?? 0.2, -1, 1), P.emitMoveSides, dtSec);
+    }
+    if (P.spawnSpin) {
+      particleSpinDeg = (particleSpinDeg + P.spawnSpin * Math.min(dtSec, 0.1)) % 360;
     }
   }
 
@@ -8203,6 +8349,7 @@ void main() {
 
   function advanceParticles(dtSec) {
     if (!S.particles.enabled) return;
+    stepParticleMovers(dtSec);
     updateParticleEmitters();
     updateParticleAttractor();
     // "Max particles" used to be enforced only at spawn time, so lowering it
@@ -8214,7 +8361,12 @@ void main() {
     if (S.particles.spawnRate > 0) {
       particleSpawnClock += S.particles.spawnRate * dtSec;
       const src = particleEmitters[0] || { x: 0, y: 0 };
-      while (particleSpawnClock >= 1) { particleSpawnClock -= 1; spawnParticle(src.x, src.y); }
+      const P = S.particles;
+      // Direction spin turns only the continuous spawn, never the slider value
+      const launch = P.spawnSpin
+        ? { spawnSpeed: P.spawnSpeed, spawnAngle: P.spawnAngle + particleSpinDeg, spawnCone: P.spawnCone }
+        : undefined;
+      while (particleSpawnClock >= 1) { particleSpawnClock -= 1; spawnParticle(src.x, src.y, undefined, launch); }
     }
     for (const p of liveParticles) advanceParticle(p, dtSec);
   }
@@ -10148,6 +10300,20 @@ void main() {
     if (S.showEmitter && S.particles.enabled) {
       overlayHasContent = true;
       updateParticleEmitters();
+      // While a mover runs, a small hollow cross marks the point it moves
+      // around (the placed point), in the marker's own colour.
+      const homeCross = (x, y, col) => {
+        for (const [c, lw] of [['#0a0b0e', 3.5], [col, 1.5]]) {
+          octx.strokeStyle = c; octx.lineWidth = lw;
+          octx.beginPath();
+          octx.moveTo(x - 5, y); octx.lineTo(x + 5, y);
+          octx.moveTo(x, y - 5); octx.lineTo(x, y + 5);
+          octx.stroke();
+        }
+      };
+      if (S.particles.emitMove !== 'off') {
+        for (const h of particleEmitterHome) homeCross(h.x, h.y, '#9fff4f');
+      }
       for (const e of particleEmitters) {
         octx.strokeStyle = '#0a0b0e';
         octx.lineWidth = 2.5;
@@ -10159,6 +10325,7 @@ void main() {
       // middle when it pulls, a bar across it when it pushes.
       if (S.particles.attractStrength) {
         updateParticleAttractor();
+        if (S.particles.attractMove !== 'off') homeCross(particleAttractHomeX, particleAttractHomeY, '#ffc83d');
         const ax = particleAttractX, ay = particleAttractY;
         for (const [col, lw] of [['#0a0b0e', 4.5], ['#ffc83d', 2]]) {
           octx.strokeStyle = col; octx.lineWidth = lw;
@@ -10173,6 +10340,7 @@ void main() {
   }
 
   // Interaction
+  let particleDragGrab = { dx: 0, dy: 0 }; // placed point minus pointer, at grab
   ovCanvas.addEventListener('pointerdown', (e) => {
     const r = ovCanvas.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
@@ -10213,8 +10381,18 @@ void main() {
       const d = Math.hypot(x - particleAttractX, y - particleAttractY);
       if (d < best) { best = d; attractHit = true; particleIdx = -1; idx = -1; ringIdx = -1; fieldIdx = -1; }
     }
-    if (attractHit) { S.attractDragging = true; ovCanvas.setPointerCapture(e.pointerId); }
-    else if (particleIdx >= 0) { S.particleDraggingIdx = particleIdx; ovCanvas.setPointerCapture(e.pointerId); }
+    // Particle markers drag by the pointer's movement, not to the pointer:
+    // with a mover on, the marker you grab sits away from the point it moves
+    // around, and snapping that point to the pointer would jump it.
+    if (attractHit) {
+      particleDragGrab = { dx: particleAttractHomeX - x, dy: particleAttractHomeY - y };
+      S.attractDragging = true; ovCanvas.setPointerCapture(e.pointerId);
+    }
+    else if (particleIdx >= 0) {
+      const h = particleEmitterHome[particleIdx] || particleEmitters[particleIdx];
+      particleDragGrab = { dx: h.x - x, dy: h.y - y };
+      S.particleDraggingIdx = particleIdx; ovCanvas.setPointerCapture(e.pointerId);
+    }
     else if (fieldIdx >= 0) { S.fieldDraggingIdx = fieldIdx; fieldLastMoved = fieldIdx; ovCanvas.setPointerCapture(e.pointerId); }
     else if (ringIdx >= 0) { S.ringDraggingIdx = ringIdx; ovCanvas.setPointerCapture(e.pointerId); }
     else if (idx >= 0) { S.draggingIdx = idx; ovCanvas.setPointerCapture(e.pointerId); }
@@ -10236,14 +10414,15 @@ void main() {
     const r = ovCanvas.getBoundingClientRect();
     const newX = e.clientX - r.left, newY = e.clientY - r.top;
     const newPos = { x: newX, y: newY };
-    if (S.attractDragging) {
-      const a = [null];
-      writeNormFromPx(a, 0, newPos);
-      S.particles.attractNorm = a[0];
-      return;
-    }
-    if (S.particleDraggingIdx >= 0) {
-      writeNormFromPx(S.particles.emittersNorm, S.particleDraggingIdx, newPos);
+    if (S.attractDragging || S.particleDraggingIdx >= 0) {
+      const home = { x: newX + particleDragGrab.dx, y: newY + particleDragGrab.dy };
+      if (S.attractDragging) {
+        const a = [null];
+        writeNormFromPx(a, 0, home);
+        S.particles.attractNorm = a[0];
+      } else {
+        writeNormFromPx(S.particles.emittersNorm, S.particleDraggingIdx, home);
+      }
       return;
     }
     if (S.fieldDraggingIdx >= 0) {
@@ -11327,6 +11506,52 @@ void main() {
   const particlesDropSpeedDR = makeDualRange('particlesDropSpeedSlot', 0, 500, 5,
     () => S.particles.dropSpeed, r => S.particles.dropSpeed = r, v => Math.round(v));
 
+  // Slider + number pairs for the movers and the spawn spin: one table
+  // instead of two hand-written listeners each. [id, S.particles key, min, max, int]
+  const PARTICLE_PAIRS = [
+    ['particlesAttractMoveRate', 'attractMoveRate', -1, 1],
+    ['particlesAttractMoveSize', 'attractMoveSize', 0, 1],
+    ['particlesAttractMoveSides', 'attractMoveSides', 2, 12, true],
+    ['particlesEmitMoveRate', 'emitMoveRate', -1, 1],
+    ['particlesEmitMoveSize', 'emitMoveSize', 0, 1],
+    ['particlesEmitMoveSides', 'emitMoveSides', 2, 12, true],
+    ['particlesSpawnSpin', 'spawnSpin', -360, 360],
+  ].map(([id, key, min, max, int]) => ({ key, min, max, int, el: _el(id), num: _el(id + 'Num') }));
+  for (const pr of PARTICLE_PAIRS) {
+    const set = (from, to) => {
+      let v = parseFloat(from.value);
+      if (!isFinite(v)) v = FACTORY.particles?.[pr.key] ?? 0;
+      v = clamp(pr.int ? Math.round(v) : v, pr.min, pr.max);
+      S.particles[pr.key] = v; to.value = v;
+    };
+    _on(pr.el, 'input', () => set(pr.el, pr.num));
+    _on(pr.num, 'input', () => set(pr.num, pr.el));
+  }
+  const particlesMoveUI = ['attract', 'emit'].map(k => {
+    const P = k[0].toUpperCase() + k.slice(1);
+    return { mode: k + 'Move', sel: _el('particles' + P + 'Move'), row: _el('particles' + P + 'MoveRow'),
+             sidesLbl: _el('lblParticles' + P + 'MoveSides'), sidesRow: _el('particles' + P + 'MoveSidesRow') };
+  });
+  function syncParticleMoveUI() {
+    for (const pr of PARTICLE_PAIRS) pr.el.value = pr.num.value = S.particles[pr.key];
+    for (const m of particlesMoveUI) {
+      const mode = S.particles[m.mode] || 'off';
+      m.sel.value = mode;
+      m.row.style.display = mode === 'off' ? 'none' : '';
+      m.sidesLbl.classList.toggle('ctrl-disabled', mode !== 'shape');
+      m.sidesRow.classList.toggle('ctrl-disabled', mode !== 'shape');
+    }
+  }
+  for (const m of particlesMoveUI) {
+    _on(m.sel, 'change', () => {
+      S.particles[m.mode] = PARTICLE_MOVE_MODES.includes(m.sel.value) ? m.sel.value : 'off';
+      // Restart from the placed point (Wander) or the path's start, so
+      // turning a mode on is predictable rather than resuming a stale spot.
+      Object.assign(m.mode === 'attractMove' ? attractMover : emitMover, newMoverState());
+      syncParticleMoveUI();
+    });
+  }
+
   // Growing/shrinking the group COUNT uses the deterministic per-index
   // colour (no randomness) so existing groups keep their colour and only
   // the new slot(s) get one — same split beamCount/beamScheme already
@@ -11384,6 +11609,7 @@ void main() {
     particlesDropAngleEl.value = particlesDropAngleNumEl.value = S.particles.dropAngle;
     particlesDropConeEl.value = particlesDropConeNumEl.value = S.particles.dropCone;
     particlesDropSpeedDR.sync();
+    syncParticleMoveUI();
     ensureParticlePaletteSize(S.particles.groups);
     rebuildParticleGroupSwatches();
   }
@@ -14052,6 +14278,11 @@ void main() {
       particlesFalloffInverse: "Orbit (1/r²)",
       particlesAttractPos: "Attractor position",
       particlesAttractCenter: "Centre",
+      particlesAttractMove: "Attractor motion",
+      particlesEmitMove: "Spawn motion",
+      particlesMoveSize: "Motion size",
+      particlesSpawnSpin: "Direction spin",
+      hintParticlesMove: "Motion moves the attractor or the spawn point around where you placed it (the small cross): Orbit circles it, Wander roams, Shape traces a polygon. Size is how far it strays, as a share of the room. A negative rate turns Orbit and Shape the other way. Direction spin turns the continuous spawn's direction, like a sprinkler.",
       hintParticlesGravity: "Gravity pulls everything one way (90° is down). The attractor pulls toward the gold ring in the room, or pushes away when negative; drag the ring to move it. Even pulls equally everywhere, Spring pulls harder the further away a particle is, Orbit pulls harder up close, so a sideways throw ends up circling it.",
       particlesBounciness: 'Bounciness',
       particlesFriction: 'Friction',
@@ -14391,6 +14622,11 @@ void main() {
       particlesFalloffInverse: "Órbita (1/r²)",
       particlesAttractPos: "Posición del atractor",
       particlesAttractCenter: "Centrar",
+      particlesAttractMove: "Movimiento del atractor",
+      particlesEmitMove: "Movimiento del origen",
+      particlesMoveSize: "Tamaño del mov.",
+      particlesSpawnSpin: "Giro de dirección",
+      hintParticlesMove: "Movimiento desplaza el atractor o el punto de origen alrededor de donde lo colocaste (la pequeña cruz): Órbita gira a su alrededor, Errante vaga, Figura recorre un polígono. Tamaño es cuánto se aleja, como parte de la sala. Una velocidad negativa hace girar Órbita y Figura en el otro sentido. Giro de dirección hace girar la dirección del flujo continuo, como un aspersor.",
       hintParticlesGravity: "La gravedad tira de todo en una dirección (90° es hacia abajo). El atractor tira hacia el anillo dorado de la sala, o empuja si es negativo; arrastra el anillo para moverlo. Uniforme tira igual en todas partes, Muelle tira más fuerte cuanto más lejos está la partícula, Órbita tira más fuerte de cerca, así que un lanzamiento lateral acaba girando a su alrededor.",
       particlesBounciness: 'Rebote',
       particlesFriction: 'Fricción',
@@ -14730,6 +14966,11 @@ void main() {
       particlesFalloffInverse: "Órbita (1/r²)",
       particlesAttractPos: "Posição do atrator",
       particlesAttractCenter: "Centrar",
+      particlesAttractMove: "Movimento do atrator",
+      particlesEmitMove: "Movimento da origem",
+      particlesMoveSize: "Tamanho do mov.",
+      particlesSpawnSpin: "Giro da direção",
+      hintParticlesMove: "Movimento desloca o atrator ou o ponto de origem em torno de onde você o colocou (a pequena cruz): Órbita gira em volta, Errante passeia, Figura percorre um polígono. Tamanho é o quanto ele se afasta, como fração da sala. Uma velocidade negativa faz Órbita e Figura girarem no outro sentido. Giro da direção gira a direção do fluxo contínuo, como um aspersor.",
       hintParticlesGravity: "A gravidade puxa tudo numa direção (90° é para baixo). O atrator puxa em direção ao anel dourado na sala, ou empurra quando é negativo; arraste o anel para o mover. Uniforme puxa por igual em todo o lado, Mola puxa mais quanto mais longe estiver a partícula, Órbita puxa mais de perto, por isso um lançamento lateral acaba a orbitá-lo.",
       particlesBounciness: 'Quique',
       particlesFriction: 'Atrito',
@@ -15069,6 +15310,11 @@ void main() {
       particlesFalloffInverse: "Orbite (1/r²)",
       particlesAttractPos: "Position de l'attracteur",
       particlesAttractCenter: "Centrer",
+      particlesAttractMove: "Mouvement de l'attracteur",
+      particlesEmitMove: "Mouvement de la source",
+      particlesMoveSize: "Taille du mouv.",
+      particlesSpawnSpin: "Rotation de direction",
+      hintParticlesMove: "Le mouvement déplace l'attracteur ou le point d'émission autour de l'endroit où vous l'avez placé (la petite croix) : Orbite tourne autour, Errance vagabonde, Figure parcourt un polygone. La taille indique jusqu'où il s'écarte, en part de la pièce. Une vitesse négative fait tourner Orbite et Figure dans l'autre sens. La rotation de direction fait tourner la direction de l'émission continue, comme un arroseur.",
       hintParticlesGravity: "La gravité tire tout dans une direction (90° vers le bas). L'attracteur tire vers l'anneau doré dans la salle, ou repousse s'il est négatif ; faites glisser l'anneau pour le déplacer. Uniforme tire pareil partout, Ressort tire plus fort plus la particule est loin, Orbite tire plus fort de près, donc un lancer latéral finit par tourner autour.",
       particlesBounciness: 'Rebond',
       particlesFriction: 'Friction',
@@ -15816,6 +16062,13 @@ void main() {
     particlesBurstCount: () => FACTORY.particles.burstCount,
     particlesDropAngle: () => FACTORY.particles.dropAngle,
     particlesDropCone: () => FACTORY.particles.dropCone,
+    particlesSpawnSpin: () => FACTORY.particles.spawnSpin,
+    particlesAttractMoveRate: () => FACTORY.particles.attractMoveRate,
+    particlesAttractMoveSize: () => FACTORY.particles.attractMoveSize,
+    particlesAttractMoveSides: () => FACTORY.particles.attractMoveSides,
+    particlesEmitMoveRate: () => FACTORY.particles.emitMoveRate,
+    particlesEmitMoveSize: () => FACTORY.particles.emitMoveSize,
+    particlesEmitMoveSides: () => FACTORY.particles.emitMoveSides,
     particlesGroups: () => FACTORY.particles.groups,
     // Emitters
     emitterRot: () => 0,
@@ -16432,6 +16685,14 @@ void main() {
       activateRings, syncRingsUI,
       spawnParticle, spawnParticleBurst, dropParticleBurst, clearLiveParticles, advanceParticles, particleWallHit, computePath,
       get liveParticles() { return liveParticles; },
+      // Mover positions this frame (px): the attractor and spawn point after
+      // the mover's offset, and the placed ("home") points they move around
+      get particleMovers() {
+        return { attract: { x: particleAttractX, y: particleAttractY, hx: particleAttractHomeX, hy: particleAttractHomeY },
+                 emit: particleEmitters[0] && { x: particleEmitters[0].x, y: particleEmitters[0].y, hx: particleEmitterHome[0].x, hy: particleEmitterHome[0].y },
+                 spinDeg: particleSpinDeg };
+      },
+      stepMover, syncParticlesUI,
       // Segments / persistence surface for headless tests
       currentPreset, applyPreset, readSegments, syncSegmentsUI, captureScene, startTransition,
       sanitizeScene, applySceneInstant, lerpScene, SCENE_FIELDS, DEFAULT_SCENES_DB,

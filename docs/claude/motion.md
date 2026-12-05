@@ -17,6 +17,8 @@ Modes:
 - `'wander'` — steered particle. The noise drives the **turn rate**, not the heading: that is what produces a smooth turn radius (the dot arcs into a new direction rather than snapping), and driving the heading directly would also confine it to the noise's bounded range instead of letting it go anywhere. Speed is modulated by a second, decorrelated noise stream so it accelerates and coasts. Containment is a gradual steer toward centre past `DRIFT_RIM`, **not** a bounce — a bounce would put a hard corner in the path, defeating the smooth turn radius. A hard clamp remains as a backstop only.
 - `'shape'` — walks the perimeter of an N-gon (`driftSides`, 2–12) interpolating along each edge, with the polygon slowly self-rotating. Correctness is easy to check from the traced radius range: it should span the polygon's apothem to 1 (hexagon `cos30 = 0.866`, triangle `cos60 = 0.5`, `sides=2` passes through 0).
 
+**Since 2026-12-05 the three patterns live in `stepMover(st, mode, rate, sides, dt)`**, shared with the Particles attractor and spawn point (see particles.md, "Movers"); `updateTrailDrift` is now an adapter around it. Orbit and Shape accept a signed rate there; the trail drift still clamps to 0…1.
+
 `dtSec` is clamped inside this function: a tab-restore frame spike must not teleport the dot across the pad.
 
 ### Ordering: it must run before `applyModulation()`

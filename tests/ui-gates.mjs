@@ -48,6 +48,18 @@ const REACHABILITY_EXEMPT = {
   particlesDropAngleNum: 'Launch sub-group: only shown when particle drops have Launch on (off by default)',
   particlesDropCone:     'Launch sub-group: only shown when particle drops have Launch on (off by default)',
   particlesDropConeNum:  'Launch sub-group: only shown when particle drops have Launch on (off by default)',
+  particlesAttractMoveRate: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesAttractMoveRateNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesAttractMoveSize: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesAttractMoveSizeNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesAttractMoveSides: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesAttractMoveSidesNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesEmitMoveRate: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesEmitMoveRateNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesEmitMoveSize: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesEmitMoveSizeNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesEmitMoveSides: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
+  particlesEmitMoveSidesNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
 };
 
 /** Direction A spec — the fidelity target (see the reference artifact).

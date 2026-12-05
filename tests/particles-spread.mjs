@@ -684,6 +684,147 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     JSON.stringify(d.bad));
 }
 
+// ---- 18. Movers: the attractor and the spawn point orbit/wander/trace a shape ----
+{
+  await page.evaluate(() => window.__setup({ shape: 'circle', particles: {
+    gravityStrength: 0, attractStrength: 400, attractFalloff: 'constant', attractNorm: null,
+    friction: 0, bounciness: 1, spawnRate: 0, maxCount: 3000, spawnSpread: 0, spawnCone: 0,
+    spawnSpeed: [100, 100], spawnAngle: 0, spawnSpin: 0,
+    attractMove: 'off', emitMove: 'off', emitMoveRate: 0.2, emitMoveSize: 0.5,
+    attractMoveRate: 0.2, attractMoveSize: 0.5, attractMoveSides: 3, emittersNorm: [{ nx: 0.5, ny: 0.5 }] } }));
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, c = window.__center();
+    const sel = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
+    const out = {};
+    // Mover off: the attractor sits exactly on its placed point
+    window.__sim(1);
+    let m = V.particleMovers.attract;
+    out.offExact = m.x === m.hx && m.y === m.hy;
+
+    // Orbit: constant distance from the placed point, turning; negative rate turns the other way
+    const track = (mode, secs) => {
+      const rs = [], angs = []; let turned = 0, prev = null;
+      for (let i = 0; i < secs * 60; i++) {
+        V.advanceParticles(1 / 60);
+        const a = V.particleMovers.attract;
+        const rr = Math.hypot(a.x - a.hx, a.y - a.hy);
+        rs.push(rr);
+        const ang = Math.atan2(a.y - a.hy, a.x - a.hx);
+        if (prev !== null) { let d = ang - prev; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; turned += d; }
+        prev = ang;
+      }
+      return { rMin: Math.min(...rs), rMax: Math.max(...rs), turned };
+    };
+    sel('particlesAttractMove', 'orbit');
+    out.orbit = track('orbit', 6);
+    S.particles.attractMoveRate = -0.2;
+    out.orbitRev = track('orbit', 2);
+    S.particles.attractMoveRate = 0.2;
+    // Shape, 3 sides: distance spans the triangle's apothem (half) to its corners
+    sel('particlesAttractMove', 'shape');
+    out.tri = track('shape', 12);
+    // Wander: stays within the size, and actually goes somewhere
+    sel('particlesAttractMove', 'wander');
+    S.particles.attractMoveRate = 1;
+    out.wander = track('wander', 30);
+
+    // The pull follows the moving attractor, not the placed point
+    const a = V.particleMovers.attract;
+    V.liveParticles.push({ x: a.hx, y: a.hy, vx: 0, vy: 0, group: 0 });
+    V.advanceParticles(1 / 60);
+    const a2 = V.particleMovers.attract, p = V.liveParticles[V.liveParticles.length - 1];
+    out.pullCos = (p.vx * (a2.x - a.hx) + p.vy * (a2.y - a.hy)) / (Math.hypot(p.vx, p.vy) * Math.hypot(a2.x - a.hx, a2.y - a.hy));
+    V.clearLiveParticles();
+    sel('particlesAttractMove', 'off');
+
+    // Spawn point orbits: continuous spawns land on the circle around the placed point
+    S.particles.spawnRate = 60;
+    sel('particlesEmitMove', 'orbit');
+    window.__sim(4);
+    const e = V.particleMovers.emit;
+    out.emitR = Math.hypot(e.x - e.hx, e.y - e.hy);
+    out.R = c.R;
+    // Size 1 with the placed point near the wall: every spawn stays inside the room
+    V.clearLiveParticles();
+    S.particles.emittersNorm = [{ nx: 0.9, ny: 0.5 }];
+    S.particles.emitMoveSize = 1; S.particles.spawnSpeed = [0, 0];
+    let outside = 0, maxD = 0;
+    for (let i = 0; i < 600; i++) {
+      const before = V.liveParticles.length;
+      V.advanceParticles(1 / 60);
+      for (let j = before; j < V.liveParticles.length; j++) {
+        const q = V.liveParticles[j]; const d = Math.hypot(q.x - c.x, q.y - c.y);
+        maxD = Math.max(maxD, d); if (d > c.R) outside++;
+      }
+    }
+    out.outside = outside; out.maxD = maxD;
+    sel('particlesEmitMove', 'off');
+    S.particles.emittersNorm = [{ nx: 0.5, ny: 0.5 }];
+    S.particles.spawnSpeed = [100, 100];
+
+    // Direction spin: the spawn direction turns at spawnSpin deg/s; the slider value does not change
+    V.clearLiveParticles();
+    S.particles.spawnSpin = 90;
+    const angs = [];
+    for (let i = 0; i < 60; i++) {
+      const before = V.liveParticles.length;
+      V.advanceParticles(1 / 60);
+      for (let j = before; j < V.liveParticles.length; j++) angs.push(Math.atan2(V.liveParticles[j].vy, V.liveParticles[j].vx) * 180 / Math.PI);
+    }
+    out.spinFirst = angs[0]; out.spinLast = angs[angs.length - 1]; out.spinN = angs.length;
+    out.spawnAngleKept = S.particles.spawnAngle === 0;
+    S.particles.spawnSpin = 0; S.particles.spawnRate = 0;
+    V.clearLiveParticles();
+
+    // Determinism: restarting a mode replays the same path exactly
+    const path = () => {
+      sel('particlesAttractMove', 'off'); sel('particlesAttractMove', 'wander');
+      const xs = [];
+      for (let i = 0; i < 300; i++) { V.advanceParticles(1 / 60); xs.push(V.particleMovers.attract.x, V.particleMovers.attract.y); }
+      return xs;
+    };
+    const p1 = path(), p2 = path();
+    out.replay = p1.every((v, i) => v === p2[i]);
+
+    // Persistence and sanitizing
+    S.particles.attractMove = 'shape'; S.particles.attractMoveSides = 5; S.particles.emitMove = 'orbit'; S.particles.emitMoveRate = -0.4; S.particles.spawnSpin = 45;
+    const saved = V.captureScene();
+    S.particles.attractMove = 'off'; S.particles.attractMoveSides = 3; S.particles.emitMove = 'off'; S.particles.emitMoveRate = 0.2; S.particles.spawnSpin = 0;
+    V.applySceneInstant(saved);
+    out.trip = [S.particles.attractMove, S.particles.attractMoveSides, S.particles.emitMove, S.particles.emitMoveRate, S.particles.spawnSpin];
+    out.uiRow = getComputedStyle(document.getElementById('particlesAttractMoveRow')).display;
+    out.uiSel = document.getElementById('particlesEmitMove').value;
+    const old = V.sanitizeScene({ particles: { attractStrength: 100 } });
+    V.applySceneInstant(old);
+    out.oldScene = [S.particles.attractMove, S.particles.emitMove, S.particles.spawnSpin];
+    out.uiRowOff = getComputedStyle(document.getElementById('particlesAttractMoveRow')).display;
+    const bad = V.sanitizeScene({ particles: { attractMove: 'zoom', emitMove: 7, emitMoveRate: 9, attractMoveSize: -3, emitMoveSides: 40, spawnSpin: 1e6 } });
+    out.bad = bad.particles;
+    return out;
+  });
+  ok('mover off: the attractor is exactly its placed point', r.offExact);
+  ok('orbit: constant radius (size × room), turns; a negative rate turns the other way',
+    r.orbit.rMax - r.orbit.rMin < 0.01 && Math.abs(r.orbit.rMin - 0.5 * r.R) < 0.05 * r.R &&
+    r.orbit.turned > 1 && r.orbitRev.turned < -0.5, JSON.stringify({ orbit: r.orbit, rev: r.orbitRev, R: r.R }));
+  ok('shape (3 sides): distance spans the apothem (half) to the corners',
+    Math.abs(r.tri.rMin / r.tri.rMax - 0.5) < 0.02, JSON.stringify(r.tri));
+  ok('wander stays within its size and roams', r.wander.rMax <= 0.5 * r.R + 1e-6 && r.wander.rMax > 0.3 * r.R, JSON.stringify(r.wander));
+  ok('the pull follows the moving attractor', r.pullCos > 0.9999, 'cos ' + r.pullCos);
+  ok('spawn point orbits its placed point; at size 1 by the wall every spawn stays in the room',
+    Math.abs(r.emitR - 0.5 * r.R) < 0.05 * r.R && r.outside === 0, `r ${r.emitR.toFixed(1)} of R ${r.R.toFixed(1)}, outside ${r.outside}, max ${r.maxD.toFixed(1)}`);
+  ok('direction spin turns the continuous spawn ~90°/s, spawnAngle untouched',
+    r.spinN >= 58 && Math.abs(r.spinFirst - 1.5) < 0.6 && Math.abs(r.spinLast - 90) < 2 && r.spawnAngleKept,
+    `first ${r.spinFirst} last ${r.spinLast} n ${r.spinN}`);
+  ok('restarting a mode replays the identical path (no hidden randomness)', r.replay);
+  ok('mover settings round-trip; old scenes load with movers off; UI follows',
+    JSON.stringify(r.trip) === JSON.stringify(['shape', 5, 'orbit', -0.4, 45]) && r.uiRow !== 'none' && r.uiSel === 'orbit' &&
+    JSON.stringify(r.oldScene) === JSON.stringify(['off', 'off', 0]) && r.uiRowOff === 'none',
+    JSON.stringify([r.trip, r.uiRow, r.uiSel, r.oldScene, r.uiRowOff]));
+  ok('sanitizeScene: bad mover modes → off, numbers clamped',
+    r.bad.attractMove === 'off' && r.bad.emitMove === 'off' && r.bad.emitMoveRate === 1 && r.bad.attractMoveSize === 0 &&
+    r.bad.emitMoveSides === 12 && r.bad.spawnSpin === 360, JSON.stringify(r.bad));
+}
+
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
 
 await browser.close();
