@@ -228,9 +228,9 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     const S = Voidulator.S;
     const ids = ['particlesSize', 'particlesMaxCount', 'particlesGravityStrength', 'particlesBounciness',
       'particlesFriction', 'particlesSpawnRate', 'particlesSpawnSpread', 'particlesSpawnAngle',
-      'particlesSpawnCone', 'particlesBurstCount', 'particlesGroups'];
-    const keys = { particlesSize: 'size', particlesMaxCount: 'maxCount', particlesGravityStrength: 'gravityStrength', particlesBounciness: 'bounciness', particlesFriction: 'friction', particlesSpawnRate: 'spawnRate', particlesSpawnSpread: 'spawnSpread', particlesSpawnAngle: 'spawnAngle', particlesSpawnCone: 'spawnCone', particlesBurstCount: 'burstCount', particlesGroups: 'groups' };
-    const expect = { size: 6, maxCount: 600, gravityStrength: 500, bounciness: 0.8, friction: 0.15, spawnRate: 0, spawnSpread: 3, spawnAngle: 0, spawnCone: 360, burstCount: 60, groups: 3 };
+      'particlesSpawnCone', 'particlesBurstCount', 'particlesGroups', 'particlesDropAngle', 'particlesDropCone'];
+    const keys = { particlesSize: 'size', particlesMaxCount: 'maxCount', particlesGravityStrength: 'gravityStrength', particlesBounciness: 'bounciness', particlesFriction: 'friction', particlesSpawnRate: 'spawnRate', particlesDropAngle: 'dropAngle', particlesDropCone: 'dropCone', particlesSpawnSpread: 'spawnSpread', particlesSpawnAngle: 'spawnAngle', particlesSpawnCone: 'spawnCone', particlesBurstCount: 'burstCount', particlesGroups: 'groups' };
+    const expect = { size: 6, maxCount: 600, gravityStrength: 500, bounciness: 0.8, friction: 0.15, spawnRate: 0, spawnSpread: 3, spawnAngle: 0, spawnCone: 360, burstCount: 60, groups: 3, dropAngle: 0, dropCone: 360 };
     const bad = [];
     for (const id of ids) {
       const input = document.getElementById(id);
@@ -469,6 +469,61 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
   });
   ok('a max-length particle trail fades to pure black once the particle is gone',
     r.start > 50 && r.end === 0, `${r.start} lit px just after removal -> ${r.end} after 15 s`);
+}
+
+// ---- 15. Drops fall from rest unless Launch is on ----
+// Click drops and the Drop button used to throw particles outward with the
+// continuous spawn's speed range. Now they have their own Launch setting,
+// off by default. The continuous spawn keeps its own speed/direction.
+{
+  const r = await page.evaluate(() => {
+    const V = Voidulator, S = V.S, out = {};
+    const stats = () => {
+      const ps = V.liveParticles;
+      const sp = ps.map(p => Math.hypot(p.vx, p.vy));
+      const xs = new Set(ps.map(p => p.x.toFixed(6) + ',' + p.y.toFixed(6)));
+      return { n: ps.length, maxSpeed: Math.max(...sp), minSpeed: Math.min(...sp), distinct: xs.size };
+    };
+    // Stream settings deliberately fast, so a drop that used them would show
+    const stream = { spawnSpeed: [300, 400], spawnCone: 360, spawnAngle: 0, spawnSpread: 3, gravityMode: 'down', burstCount: 40, maxCount: 3000, spawnRate: 0 };
+    __setup({ shape: 'circle', particles: { ...stream } });
+    out.defaultLaunch = S.particles.dropLaunch;
+    const c = __center();
+    // A real click in empty room space, through the overlay's pointer handler
+    const ov = document.getElementById('overlay'), rect = ov.getBoundingClientRect();
+    ov.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, clientX: rect.left + c.x + 30, clientY: rect.top + c.y - 30 }));
+    ov.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, clientX: rect.left + c.x + 30, clientY: rect.top + c.y - 30 }));
+    out.click = stats();
+    __sim(0.5);
+    out.fell = V.liveParticles.every(p => p.vy > 0 && Math.abs(p.vx) < 1e-9);
+    // The Drop button takes the same path
+    V.clearLiveParticles();
+    document.getElementById('particlesDropBtn').click();
+    out.button = stats();
+    // Launch on: thrown with the drop's own settings (straight down, 100 px/s)
+    const row = document.getElementById('particlesLaunchRow');
+    out.rowHiddenOff = getComputedStyle(row).display === 'none';
+    document.getElementById('particlesLaunchToggle').click();
+    out.rowShownOn = getComputedStyle(row).display !== 'none';
+    Object.assign(S.particles, { dropSpeed: [100, 100], dropCone: 0, dropAngle: 90 });
+    V.clearLiveParticles();
+    V.dropParticleBurst(c.x, c.y);
+    out.launched = V.liveParticles.every(p => Math.abs(p.vx) < 1e-6 && Math.abs(p.vy - 100) < 1e-6);
+    document.getElementById('particlesLaunchToggle').click(); // back off
+    // Continuous spawn still uses spawnSpeed
+    V.clearLiveParticles();
+    Object.assign(S.particles, { gravityMode: 'off', friction: 0, spawnRate: 600 });
+    V.advanceParticles(1 / 60); S.particles.spawnRate = 0;
+    const sp = V.liveParticles.map(p => Math.hypot(p.vx, p.vy));
+    out.stream = { n: sp.length, min: Math.min(...sp), max: Math.max(...sp) };
+    V.clearLiveParticles();
+    return out;
+  });
+  ok('drops fall from rest by default; Launch throws them; continuous spawn unchanged',
+    r.defaultLaunch === false && r.click.n === 40 && r.click.maxSpeed === 0 && r.click.distinct > 1 && r.fell &&
+    r.button.n === 40 && r.button.maxSpeed === 0 && r.rowHiddenOff && r.rowShownOn && r.launched &&
+    r.stream.n > 0 && r.stream.min >= 300 - 1e-6 && r.stream.max <= 400 + 1e-6,
+    JSON.stringify(r));
 }
 
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));

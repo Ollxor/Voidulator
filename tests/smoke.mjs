@@ -2,42 +2,22 @@
 // via the Voidulator.step() debug API, and fails on console errors, GL
 // errors, or a (nearly) black canvas. Run: node tests/smoke.mjs
 import { chromium } from 'playwright';
-import { createServer } from 'http';
-import { readFile } from 'fs/promises';
-import { extname, join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { startServer, stubOutsideNetwork } from './serve.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const MIME = {
-  '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon'
-};
-
-const server = createServer(async (req, res) => {
-  try {
-    let p = req.url.split('?')[0];
-    if (p === '/') p = '/index.html';
-    const data = await readFile(join(root, p));
-    res.writeHead(200, { 'Content-Type': MIME[extname(p)] || 'application/octet-stream' });
-    res.end(data);
-  } catch {
-    res.writeHead(404);
-    res.end();
-  }
-});
-await new Promise(r => server.listen(8765, r));
+const server = await startServer();
 
 // SwiftShader gives headless machines a software WebGL2 implementation
 const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+await stubOutsideNetwork(page, server.url);
 
 const errors = [];
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 
-await page.goto('http://localhost:8765/');
+await page.goto(server.url);
 await page.waitForFunction(() => window.Voidulator, null, { timeout: 15000 });
 
 const result = await page.evaluate(() => {
@@ -156,6 +136,109 @@ result.contextLoss = await page.evaluate(async () => {
   return { litBeforeRedraw, litBeams, litField, litParticles, glError: ctx.getError(), isLost: ctx.isContextLost() };
 });
 
+// Scene round trip. A scene must come back from save -> load unchanged, and
+// loading one must not keep anything from what was live before (the
+// "old scenes silently inherit live state" bug class; see SCENE_FIELDS).
+result.sceneRoundTrip = await page.evaluate(() => {
+  const V = window.Voidulator;
+  const bad = [];
+  const json = o => JSON.parse(JSON.stringify(o));
+  const get = (o, f) => (f.grp ? o?.[f.grp]?.[f.key] : o?.[f.key]);
+  const same = (a, b) => (typeof a === 'number' && typeof b === 'number')
+    ? Math.abs(a - b) < 1e-9 : JSON.stringify(a) === JSON.stringify(b);
+  // First differing path between two captures, for a readable failure
+  const diff = (a, b, path = '') => {
+    if (same(a, b)) return null;
+    if (a && b && typeof a === 'object' && typeof b === 'object') {
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        const d = diff(a[k], b[k], path ? path + '.' + k : k);
+        if (d) return d;
+      }
+    }
+    return `${path || '(root)'}: ${JSON.stringify(a)?.slice(0, 80)} vs ${JSON.stringify(b)?.slice(0, 80)}`;
+  };
+
+  // 1. Every table field, moved off its default, survives capture -> JSON -> load.
+  //    A row missing from captureScene() comes back undefined here.
+  const varied = json(V.captureScene());
+  for (const f of V.SCENE_FIELDS) {
+    const o = f.grp ? (varied[f.grp] ??= {}) : varied;
+    let v;
+    if (typeof f.def === 'boolean') v = !f.def;
+    else if (typeof f.def === 'number') {
+      v = f.min !== undefined ? f.min + (f.max - f.min) * 0.37 : (f.def ? f.def * 0.8 : 0.13);
+      if (f.int) v = Math.round(v);
+      if (v === f.def) v = f.int ? v + 1 : v + 0.01;
+    } else if (Array.isArray(f.def)) v = f.def.map((x, i) => i === 0 ? x * 0.5 : x);
+    else continue; // strings are enums; covered by the shipped scenes below
+    o[f.key] = v;
+  }
+  V.applySceneInstant(json(varied));
+  const got = json(V.captureScene());
+  for (const f of V.SCENE_FIELDS) {
+    if (!same(get(got, f), get(varied, f))) bad.push(`field ${f.path}: saved ${JSON.stringify(get(varied, f))}, loaded ${JSON.stringify(get(got, f))}`);
+  }
+  // Same through the preset path (export file, ?state= links)
+  const preset = json(V.currentPreset());
+  V.applyPreset(json(preset));
+  const d0 = diff(json(V.currentPreset()), preset);
+  if (d0) bad.push('preset round trip: ' + d0);
+
+  // 2. Loading an empty scene over that must give table defaults, not leftovers.
+  V.applySceneInstant({});
+  const blank = json(V.captureScene());
+  for (const f of V.SCENE_FIELDS) {
+    if (!same(get(blank, f), f.def)) bad.push(`field ${f.path} leaked: expected default ${JSON.stringify(f.def)}, got ${JSON.stringify(get(blank, f))}`);
+  }
+
+  // 3. Every shipped scene: load is idempotent, and the result doesn't
+  //    depend on which scene was live before it.
+  const scenes = V.DEFAULT_SCENES_DB.scenes;
+  const canon = scenes.map(sc => {
+    V.applySceneInstant({});
+    V.applySceneInstant(json(sc.data));
+    const c1 = json(V.captureScene());
+    V.applySceneInstant(json(c1));
+    const d = diff(json(V.captureScene()), c1);
+    if (d) bad.push(`"${sc.name}" not idempotent: ${d}`);
+    return c1;
+  });
+  scenes.forEach((sc, i) => {
+    V.applySceneInstant(json(varied));
+    V.applySceneInstant(json(scenes[(i + 1) % scenes.length].data));
+    V.applySceneInstant(json(sc.data));
+    const d = diff(json(V.captureScene()), canon[i]);
+    if (d) bad.push(`"${sc.name}" depends on the previous scene: ${d}`);
+  });
+  let t = performance.now();
+  for (let i = 0; i < 5; i++) { t += 16.7; V.step(t); }
+  return { scenes: scenes.length, fields: V.SCENE_FIELDS.length, bad };
+});
+
+// Panel rebuilds must not pile up listeners or nodes. Loading a scene
+// rebuilds the beam swatches, speed inputs, per-beam chips, segment strip
+// and particle group swatches; the mod-route and MIDI lists rebuild on their
+// own. Rebuilding the SAME state again and again must leave both counts flat
+// (different scenes legitimately differ: beam counts set the swatch count).
+{
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const counts = async () => {
+    await cdp.send('HeapProfiler.collectGarbage');
+    const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(x => [x.name, x.value]));
+    return { listeners: m.JSEventListeners, nodes: m.Nodes };
+  };
+  const churn = n => page.evaluate(n => {
+    const V = window.Voidulator, sc = V.DEFAULT_SCENES_DB.scenes[0].data;
+    for (let i = 0; i < n; i++) { V.applySceneInstant(sc); V.renderModRoutes(); V.renderMidiBindings(); }
+  }, n);
+  await churn(5);
+  const before = await counts();
+  await churn(100);
+  const after = await counts();
+  result.rebuildLeak = { before, after };
+}
+
 await browser.close();
 server.close();
 
@@ -198,5 +281,19 @@ for (const k of ['hostileInstant', 'hostilePreset', 'hostileTransition']) {
 if (result.litHostile < 50) {
   console.error('FAIL: black canvas after loading a hostile scene — lit=' + result.litHostile);
   process.exit(1);
+}
+{
+  const r = result.sceneRoundTrip;
+  if (r.scenes < 1 || r.bad.length) {
+    console.error(`FAIL: scene round trip (${r.bad.length} problems):\n  ` + r.bad.slice(0, 30).join('\n  '));
+    process.exit(1);
+  }
+}
+{
+  const { before, after } = result.rebuildLeak;
+  if (after.listeners > before.listeners || after.nodes > before.nodes) {
+    console.error('FAIL: panel rebuilds leak listeners or nodes: ' + JSON.stringify(result.rebuildLeak));
+    process.exit(1);
+  }
 }
 console.log('PASS');

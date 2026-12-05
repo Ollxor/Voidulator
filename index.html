@@ -3050,11 +3050,6 @@
           </div>
           <label data-i18n="particlesSpawnSpeed">Spawn speed</label>
           <div id="particlesSpawnSpeedSlot"></div>
-          <label class="clickable" data-reset="particlesSpawnSpread" data-i18n="particlesSpawnSpread">Start spread</label>
-          <div class="ctrl-row">
-            <input id="particlesSpawnSpread" type="range" min="0" max="40" step="0.1" value="3">
-            <input id="particlesSpawnSpreadNum" type="number" min="0" max="40" step="0.1" value="3">
-          </div>
           <label class="clickable" data-reset="particlesSpawnAngle" data-i18n="particlesSpawnAngle">Direction</label>
           <div class="ctrl-row">
             <input id="particlesSpawnAngle" type="range" min="0" max="360" step="0.5" value="0">
@@ -3065,17 +3060,41 @@
             <input id="particlesSpawnCone" type="range" min="0" max="360" step="0.1" value="360">
             <input id="particlesSpawnConeNum" type="number" min="0" max="360" step="0.1" value="360">
           </div>
+          <label class="clickable" data-reset="particlesSpawnSpread" data-i18n="particlesSpawnSpread">Start spread</label>
+          <div class="ctrl-row">
+            <input id="particlesSpawnSpread" type="range" min="0" max="40" step="0.1" value="3">
+            <input id="particlesSpawnSpreadNum" type="number" min="0" max="40" step="0.1" value="3">
+          </div>
+        </div>
+
+        <div class="subgrid" style="margin-top:8px;">
           <label class="clickable" data-reset="particlesBurstCount" data-i18n="particlesBurstCount">Drop count</label>
           <div class="ctrl-row">
             <input id="particlesBurstCount" type="range" min="1" max="500" step="1" value="60">
             <input id="particlesBurstCountNum" type="number" min="1" max="500" step="1" value="60">
+          </div>
+          <label data-i18n="particlesLaunch">Launch</label>
+          <button class="btn" id="particlesLaunchToggle">Off</button>
+        </div>
+        <div class="subgrid" id="particlesLaunchRow">
+          <label data-i18n="particlesLaunchSpeed">Launch speed</label>
+          <div id="particlesDropSpeedSlot"></div>
+          <label class="clickable" data-reset="particlesDropAngle" data-i18n="particlesLaunchAngle">Launch direction</label>
+          <div class="ctrl-row">
+            <input id="particlesDropAngle" type="range" min="0" max="360" step="0.5" value="0">
+            <input id="particlesDropAngleNum" type="number" min="0" max="360" step="0.5" value="0">
+          </div>
+          <label class="clickable" data-reset="particlesDropCone" data-i18n="particlesLaunchCone">Launch cone</label>
+          <div class="ctrl-row">
+            <input id="particlesDropCone" type="range" min="0" max="360" step="0.1" value="360">
+            <input id="particlesDropConeNum" type="number" min="0" max="360" step="0.1" value="360">
           </div>
         </div>
         <div class="btn-row">
           <button class="btn" id="particlesDropBtn" data-i18n="particlesDrop">Drop</button>
           <button class="btn" id="particlesClearBtn" data-i18n="particlesClear">Clear</button>
         </div>
-        <div class="hint" data-i18n="hintParticlesSpawn">Drag the spawn marker in the room to move it. Click anywhere in the room to drop a burst there instead.</div>
+        <div class="hint" data-i18n="hintParticlesSpawn">Drag the spawn marker in the room to move it. Click anywhere else in the room to drop particles there: they start at rest and fall, unless Launch is on.</div>
         <div class="hint" data-i18n="hintParticlesSpread">Start spread, Direction spread and the Spawn speed range are the only things that make two particles differ — at exactly zero on all three they are identical and stay one dot forever. Just above zero, a drop looks like a single particle that only reveals itself as a crowd once the room's own geometry has pulled the copies apart. Bent walls do that fastest, then an ellipse or blob; a plain circle or regular polygon barely separates them at all, so widen the cone there.</div>
 
         <div class="subgrid" style="margin-top:8px;">
@@ -3968,6 +3987,13 @@
       spawnAngle: 0,         // deg — base emission direction (0 = +x, to the right)
       spawnCone: 360,        // deg — full angular width of the emission cone around spawnAngle. 360 = uniformly random in every direction (v1.66's only behaviour).
       burstCount: 60,        // particles released by one click/drop
+      // Drops (a click in the room, the Drop button). Launch off = they start
+      // at rest and just fall; on = thrown with these, which are separate from
+      // the continuous spawn's spawnSpeed/spawnAngle/spawnCone above.
+      dropLaunch: false,
+      dropSpeed: [60, 160],  // px/s range, used only when dropLaunch is on
+      dropAngle: 0,          // deg, same convention as spawnAngle
+      dropCone: 360,         // deg, same convention as spawnCone
       groups: 3,              // population colour groups
       activeGroup: 0,          // which group new particles are currently assigned to — pick your colour, then drop a batch, like choosing a paint before a brush stroke
       scheme: 'rainbow',       // palette scheme (generatePalette) seeding S.particles.palette, one colour per group
@@ -4794,6 +4820,9 @@
      ADDING A SCENE FIELD: add a row here and to captureScene()/currentPreset().
      If it sets a loop count, an allocation or a texture size, give it a
      min/max taken from its panel control, and blend 'end'. */
+  // Rings load whole (see loadSceneData), so they keep their own default copy,
+  // taken before anything has loaded into S.
+  const RINGS_DEFAULT = JSON.parse(JSON.stringify(S.rings));
   const SCENE_FIELDS = [
     // Room
     ['polygonType', 'circle', 'start'], ['sides', 5, 'start', 3, 16, true],
@@ -4850,6 +4879,8 @@
     ['particles.gravityStrength', 500, 'end'], ['particles.bounciness', 0.8, 'end'], ['particles.friction', 0.15, 'end'],
     ['particles.spawnRate', 0, 'end', 0, 200], ['particles.spawnSpeed', [60, 160], 'end'],
     ['particles.spawnSpread', 3, 'end'], ['particles.spawnAngle', 0, 'end'], ['particles.spawnCone', 360, 'end'],
+    ['particles.dropLaunch', false, 'end'], ['particles.dropSpeed', [60, 160], 'end'],
+    ['particles.dropAngle', 0, 'end'], ['particles.dropCone', 360, 'end'],
     ['particles.burstCount', 60, 'end', 1, 500, true], ['particles.groups', 3, 'end', 1, 8, true],
     ['particles.activeGroup', 0, 'end', 0, 7, true], ['particles.scheme', 'rainbow', 'end'],
   ].map(([path, def, blend, min, max, int]) => {
@@ -4970,13 +5001,16 @@
       S.rings.autoSpawn = S.rings.autoSpawn ?? false;
       S.rings.rot = S.rings.rot ?? 0; S.rings.spin = S.rings.spin ?? 0;
       S.rings.fade = 1.3; // fixed, no UI
-    } else if (scene.emissionMode === 'waves') {
-      // Legacy wave-mode scenes map onto the rings system
-      S.rings.enabled = true;
-      S.rings.rainbow = scene.waveRainbow ?? true;
-      S.rings.taper = scene.waveTaper ?? 0;
     } else {
-      S.rings.enabled = false;
+      // No rings in the scene: start from the defaults, not the live rings
+      // (their emitters, speeds etc. used to carry over into the next scene).
+      S.rings = JSON.parse(JSON.stringify(RINGS_DEFAULT));
+      if (scene.emissionMode === 'waves') {
+        // Legacy wave-mode scenes map onto the rings system
+        S.rings.enabled = true;
+        S.rings.rainbow = scene.waveRainbow ?? true;
+        S.rings.taper = scene.waveTaper ?? 0;
+      }
     }
 
     // Wave field: own emitters + runtime phases restart
@@ -8028,8 +8062,9 @@ void main() {
   // simulation for them to drift apart on. Set them barely above zero and a
   // drop reads as a single particle that only reveals itself as a crowd once
   // the room's own geometry has pulled the copies apart.
-  function spawnParticle(x, y, group) {
+  function spawnParticle(x, y, group, launch) {
     const P = S.particles;
+    const L = launch || P; // { spawnSpeed, spawnAngle, spawnCone }
     if (liveParticles.length >= P.maxCount) liveParticles.shift();
     // sqrt() makes the jitter uniform over the disc's AREA — without it the
     // samples pile up near the centre, so a wide spread would still look
@@ -8039,9 +8074,9 @@ void main() {
     // cone == 360 is uniform over the full turn, i.e. exactly the old
     // behaviour, so an existing scene that never had these fields renders
     // the same as before.
-    const cone = clamp(P.spawnCone, 0, 360) * Math.PI / 180;
-    const ang = P.spawnAngle * Math.PI / 180 + (rand() - 0.5) * cone;
-    const speed = randIn(P.spawnSpeed);
+    const cone = clamp(L.spawnCone, 0, 360) * Math.PI / 180;
+    const ang = L.spawnAngle * Math.PI / 180 + (rand() - 0.5) * cone;
+    const speed = randIn(L.spawnSpeed);
     liveParticles.push({
       x: x + Math.cos(ja) * jr, y: y + Math.sin(ja) * jr,
       vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
@@ -8055,6 +8090,18 @@ void main() {
   // a burst rather than being the one path with no spread at all.
   function spawnParticleBurst(x, y, count, group) {
     for (let i = 0; i < count; i++) spawnParticle(x, y, group);
+  }
+
+  // What a click in the room and the Drop button release. With Launch off
+  // the particles start at rest (speed range [0, 0]) and only gravity moves
+  // them; Start spread still applies, so they aren't identical copies.
+  const DROP_AT_REST = { spawnSpeed: [0, 0], spawnAngle: 0, spawnCone: 0 };
+  function dropParticleBurst(x, y) {
+    const P = S.particles;
+    const launch = P.dropLaunch
+      ? { spawnSpeed: P.dropSpeed, spawnAngle: P.dropAngle, spawnCone: P.dropCone }
+      : DROP_AT_REST;
+    for (let i = 0; i < P.burstCount; i++) spawnParticle(x, y, undefined, launch);
   }
 
   function clearLiveParticles() { liveParticles = []; }
@@ -10063,7 +10110,7 @@ void main() {
       // there — same "click empty space to act" convention as Wave field's
       // ripple, just spawning particles instead of a ripple impulse.
       const p = constrainToRoom({ x, y });
-      spawnParticleBurst(p.x, p.y, S.particles.burstCount);
+      dropParticleBurst(p.x, p.y);
     }
   });
 
@@ -11146,6 +11193,11 @@ void main() {
 
   const particlesSpawnSpeedDR = makeDualRange('particlesSpawnSpeedSlot', 0, 500, 5,
     () => S.particles.spawnSpeed, r => S.particles.spawnSpeed = r, v => Math.round(v));
+  const particlesLaunchToggleEl = _el('particlesLaunchToggle'), particlesLaunchRowEl = _el('particlesLaunchRow');
+  const particlesDropAngleEl = _el('particlesDropAngle'), particlesDropAngleNumEl = _el('particlesDropAngleNum');
+  const particlesDropConeEl = _el('particlesDropCone'), particlesDropConeNumEl = _el('particlesDropConeNum');
+  const particlesDropSpeedDR = makeDualRange('particlesDropSpeedSlot', 0, 500, 5,
+    () => S.particles.dropSpeed, r => S.particles.dropSpeed = r, v => Math.round(v));
 
   // Growing/shrinking the group COUNT uses the deterministic per-index
   // colour (no randomness) so existing groups keep their colour and only
@@ -11196,6 +11248,12 @@ void main() {
     particlesGroupsEl.value = particlesGroupsNumEl.value = S.particles.groups;
     particlesSchemeEl.value = S.particles.scheme;
     particlesSpawnSpeedDR.sync();
+    particlesLaunchToggleEl.textContent = S.particles.dropLaunch ? 'On' : 'Off';
+    particlesLaunchToggleEl.style.borderColor = S.particles.dropLaunch ? 'var(--accent)' : '';
+    particlesLaunchRowEl.style.display = S.particles.dropLaunch ? '' : 'none';
+    particlesDropAngleEl.value = particlesDropAngleNumEl.value = S.particles.dropAngle;
+    particlesDropConeEl.value = particlesDropConeNumEl.value = S.particles.dropCone;
+    particlesDropSpeedDR.sync();
     ensureParticlePaletteSize(S.particles.groups);
     rebuildParticleGroupSwatches();
   }
@@ -11231,6 +11289,11 @@ void main() {
   _on(particlesSpawnAngleNumEl, 'input', () => { S.particles.spawnAngle = clamp(parseFloat(particlesSpawnAngleNumEl.value) || 0, 0, 360); particlesSpawnAngleEl.value = S.particles.spawnAngle; });
   _on(particlesSpawnConeEl, 'input', () => { S.particles.spawnCone = clamp(parseFloat(particlesSpawnConeEl.value) || 0, 0, 360); particlesSpawnConeNumEl.value = S.particles.spawnCone; });
   _on(particlesSpawnConeNumEl, 'input', () => { S.particles.spawnCone = clamp(parseFloat(particlesSpawnConeNumEl.value) || 0, 0, 360); particlesSpawnConeEl.value = S.particles.spawnCone; });
+  _on(particlesLaunchToggleEl, 'click', () => { S.particles.dropLaunch = !S.particles.dropLaunch; syncParticlesUI(); });
+  _on(particlesDropAngleEl, 'input', () => { S.particles.dropAngle = parseFloat(particlesDropAngleEl.value) || 0; particlesDropAngleNumEl.value = S.particles.dropAngle; });
+  _on(particlesDropAngleNumEl, 'input', () => { S.particles.dropAngle = clamp(parseFloat(particlesDropAngleNumEl.value) || 0, 0, 360); particlesDropAngleEl.value = S.particles.dropAngle; });
+  _on(particlesDropConeEl, 'input', () => { S.particles.dropCone = clamp(parseFloat(particlesDropConeEl.value) || 0, 0, 360); particlesDropConeNumEl.value = S.particles.dropCone; });
+  _on(particlesDropConeNumEl, 'input', () => { S.particles.dropCone = clamp(parseFloat(particlesDropConeNumEl.value) || 0, 0, 360); particlesDropConeEl.value = S.particles.dropCone; });
   _on(particlesGroupsEl, 'input', () => {
     S.particles.groups = parseInt(particlesGroupsEl.value) || 1; particlesGroupsNumEl.value = S.particles.groups;
     ensureParticlePaletteSize(S.particles.groups); rebuildParticleGroupSwatches();
@@ -11247,7 +11310,7 @@ void main() {
   _on(particlesDropBtn, 'click', () => {
     updateParticleEmitters();
     const src = particleEmitters[0] || { x: 0, y: 0 };
-    spawnParticleBurst(src.x, src.y, S.particles.burstCount);
+    dropParticleBurst(src.x, src.y);
   });
   _on(particlesClearBtn, 'click', () => { clearLiveParticles(); });
 
@@ -13859,11 +13922,15 @@ void main() {
       particlesSpawnSpread: "Start spread",
       particlesSpawnAngle: "Direction",
       particlesSpawnCone: "Direction spread",
+      particlesLaunch: "Launch",
+      particlesLaunchSpeed: "Launch speed",
+      particlesLaunchAngle: "Launch direction",
+      particlesLaunchCone: "Launch cone",
       hintParticlesSpread: "Start spread, Direction spread and the Spawn speed range are the only things that make two particles differ — at exactly zero on all three they are identical and stay one dot forever. Just above zero, a drop looks like a single particle that only reveals itself as a crowd once the room's own geometry has pulled the copies apart. Bent walls do that fastest, then an ellipse or blob; a plain circle or regular polygon barely separates them at all, so widen the cone there.",
       particlesBurstCount: 'Drop count',
       particlesDrop: 'Drop',
       particlesClear: 'Clear',
-      hintParticlesSpawn: 'Drag the spawn marker in the room to move it. Click anywhere in the room to drop a burst there instead.',
+      hintParticlesSpawn: 'Drag the spawn marker in the room to move it. Click anywhere else in the room to drop particles there: they start at rest and fall, unless Launch is on.',
       particlesGroups: 'Colour groups',
       schemeRainbow: 'Rainbow',
       schemeAnalogous: 'Analogous',
@@ -14191,11 +14258,15 @@ void main() {
       particlesSpawnSpread: "Dispersión inicial",
       particlesSpawnAngle: "Dirección",
       particlesSpawnCone: "Dispersión angular",
+      particlesLaunch: "Lanzamiento",
+      particlesLaunchSpeed: "Velocidad de lanzamiento",
+      particlesLaunchAngle: "Dirección de lanzamiento",
+      particlesLaunchCone: "Cono de lanzamiento",
       hintParticlesSpread: "La dispersión inicial, la dispersión angular y el rango de velocidad de aparición son lo único que diferencia a dos partículas: con las tres exactamente a cero son idénticas y siguen siendo un único punto para siempre. Justo por encima de cero, al soltar parece una sola partícula que solo se revela como un grupo cuando la geometría de la sala separa las copias. Las paredes curvadas lo hacen más rápido, luego la elipse o la mancha; un círculo o polígono regular casi no las separa, así que allí conviene ampliar el ángulo.",
       particlesBurstCount: 'Cantidad al soltar',
       particlesDrop: 'Soltar',
       particlesClear: 'Vaciar',
-      hintParticlesSpawn: 'Arrastra el marcador de origen en la sala para moverlo. Haz clic en cualquier otro punto de la sala para soltar allí un grupo de partículas.',
+      hintParticlesSpawn: 'Arrastra el marcador de origen en la sala para moverlo. Haz clic en cualquier otro punto de la sala para soltar allí partículas: parten en reposo y caen, salvo que Lanzamiento esté activado.',
       particlesGroups: 'Grupos de color',
       schemeRainbow: 'Arcoíris',
       schemeAnalogous: 'Análogo',
@@ -14523,11 +14594,15 @@ void main() {
       particlesSpawnSpread: "Dispersão inicial",
       particlesSpawnAngle: "Direção",
       particlesSpawnCone: "Dispersão angular",
+      particlesLaunch: "Lançamento",
+      particlesLaunchSpeed: "Velocidade de lançamento",
+      particlesLaunchAngle: "Direção de lançamento",
+      particlesLaunchCone: "Cone de lançamento",
       hintParticlesSpread: "A dispersão inicial, a dispersão angular e o intervalo de velocidade de partida são as únicas coisas que distinguem duas partículas: com as três exatamente a zero são idênticas e continuam a ser um único ponto para sempre. Logo acima de zero, ao soltar parece uma só partícula que só se revela um grupo quando a geometria da sala separa as cópias. Paredes curvas fazem-no mais depressa, depois a elipse ou a mancha; um círculo ou polígono regular quase não as separa, por isso vale a pena alargar o ângulo aí.",
       particlesBurstCount: 'Quantidade ao soltar',
       particlesDrop: 'Soltar',
       particlesClear: 'Limpar',
-      hintParticlesSpawn: 'Arraste o marcador de origem na sala para o mover. Clique noutro ponto da sala para soltar ali um grupo de partículas.',
+      hintParticlesSpawn: 'Arraste o marcador de origem na sala para o mover. Clique noutro ponto da sala para soltar ali partículas: começam paradas e caem, a menos que Lançamento esteja ligado.',
       particlesGroups: 'Grupos de cor',
       schemeRainbow: 'Arco-íris',
       schemeAnalogous: 'Análogo',
@@ -14855,11 +14930,15 @@ void main() {
       particlesSpawnSpread: "Dispersion initiale",
       particlesSpawnAngle: "Direction",
       particlesSpawnCone: "Dispersion angulaire",
+      particlesLaunch: "Lancer",
+      particlesLaunchSpeed: "Vitesse de lancer",
+      particlesLaunchAngle: "Direction du lancer",
+      particlesLaunchCone: "Cône du lancer",
       hintParticlesSpread: "La dispersion initiale, la dispersion angulaire et la plage de vitesse de départ sont les seules choses qui différencient deux particules : à exactement zéro pour les trois, elles sont identiques et restent un seul point pour toujours. Juste au-dessus de zéro, un lâcher ressemble à une seule particule qui ne se révèle comme une foule qu'une fois les copies écartées par la géométrie de la salle. Les murs courbés le font le plus vite, puis l'ellipse ou le blob ; un cercle ou un polygone régulier ne les sépare presque pas, il faut donc y élargir l'angle.",
       particlesBurstCount: 'Quantité au lâcher',
       particlesDrop: 'Lâcher',
       particlesClear: 'Effacer',
-      hintParticlesSpawn: 'Faites glisser le marqueur d\'origine dans la salle pour le déplacer. Cliquez ailleurs dans la salle pour y lâcher un groupe de particules.',
+      hintParticlesSpawn: 'Faites glisser le marqueur d\'origine dans la salle pour le déplacer. Cliquez ailleurs dans la salle pour y lâcher des particules : elles partent au repos et tombent, sauf si Lancer est activé.',
       particlesGroups: 'Groupes de couleur',
       schemeRainbow: 'Arc-en-ciel',
       schemeAnalogous: 'Analogue',
@@ -15586,6 +15665,8 @@ void main() {
     particlesSpawnAngle: () => FACTORY.particles.spawnAngle,
     particlesSpawnCone: () => FACTORY.particles.spawnCone,
     particlesBurstCount: () => FACTORY.particles.burstCount,
+    particlesDropAngle: () => FACTORY.particles.dropAngle,
+    particlesDropCone: () => FACTORY.particles.dropCone,
     particlesGroups: () => FACTORY.particles.groups,
     // Emitters
     emitterRot: () => 0,
@@ -16200,11 +16281,11 @@ void main() {
       S, MOD_PARAMS, triggerBeatActions, startRecording, stopRecording,
       renderModRoutes, syncBeatUI, onMidiMessage, renderMidiBindings,
       activateRings, syncRingsUI,
-      spawnParticle, spawnParticleBurst, clearLiveParticles, advanceParticles, particleWallHit, computePath,
+      spawnParticle, spawnParticleBurst, dropParticleBurst, clearLiveParticles, advanceParticles, particleWallHit, computePath,
       get liveParticles() { return liveParticles; },
       // Segments / persistence surface for headless tests
       currentPreset, applyPreset, readSegments, syncSegmentsUI, captureScene, startTransition,
-      sanitizeScene, applySceneInstant, lerpScene,
+      sanitizeScene, applySceneInstant, lerpScene, SCENE_FIELDS, DEFAULT_SCENES_DB,
       // Manually advance one frame — testing/headless use (rAF doesn't fire
       // in hidden tabs, but WebGL still renders when driven directly)
       step: (t) => loopBody(t !== undefined ? t : performance.now())

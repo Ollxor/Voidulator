@@ -8,7 +8,10 @@
  *   node tests/ui-gates.mjs                 # all gates
  *   node tests/ui-gates.mjs --selftest      # prove the gates actually fire
  *   node tests/ui-gates.mjs --only=2,5
- *   node tests/ui-gates.mjs --url=http://localhost:5181/
+ *   node tests/ui-gates.mjs --url=http://localhost:5181/   # test another server
+ *
+ * Without --url it serves the repo itself on a free port. Requests to other
+ * hosts (the Supabase gallery) are stubbed, so it runs offline too.
  *
  * Exit 1 if any enforced gate has findings. Gate 1 is advisory until the
  * redesign lands — until then its output IS the redesign punch list.
@@ -17,11 +20,12 @@ import { chromium } from 'playwright';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { startServer, stubOutsideNetwork } from './serve.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const arg = (k, d) => (argv.find(a => a.startsWith(`--${k}=`)) || `=${d}`).split('=').slice(1).join('=');
-const URL_ = arg('url', 'http://localhost:5181/');
+let URL_ = arg('url', '');
 const ONLY = arg('only', '').split(',').filter(Boolean).map(Number);
 const SELFTEST = argv.includes('--selftest');
 const want = n => ONLY.length === 0 || ONLY.includes(n);
@@ -40,6 +44,10 @@ const REACHABILITY_EXEMPT = {
   segCol:            'only shown when the selected segment has inherit-colour off',
   segItemWavelength: 'only shown when the selected segment has its own drift on',
   segItemSpeed:      'only shown when the selected segment has its own drift on',
+  particlesDropAngle:    'Launch sub-group: only shown when particle drops have Launch on (off by default)',
+  particlesDropAngleNum: 'Launch sub-group: only shown when particle drops have Launch on (off by default)',
+  particlesDropCone:     'Launch sub-group: only shown when particle drops have Launch on (off by default)',
+  particlesDropConeNum:  'Launch sub-group: only shown when particle drops have Launch on (off by default)',
 };
 
 /** Direction A spec — the fidelity target (see the reference artifact).
@@ -59,6 +67,7 @@ const record = (n, name, findings, advisory = false) => results.push({ n, name, 
 
 async function open(browser, { width = 1400, height = 900, lang = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height } });
+  await stubOutsideNetwork(ctx, URL_);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
@@ -517,6 +526,8 @@ async function selftest(browser) {
 
 /* ── run ────────────────────────────────────────────────────────────── */
 
+const server = URL_ ? null : await startServer();
+if (server) URL_ = server.url;
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 let selftestFailures = 0;
 try {
@@ -535,6 +546,7 @@ try {
   }
 } finally {
   await browser.close();
+  server?.close();
 }
 
 if (SELFTEST) process.exit(selftestFailures ? 1 : 0);
