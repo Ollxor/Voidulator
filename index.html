@@ -6901,6 +6901,7 @@ precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform float u_fade;
+uniform float u_sub;      // linear fade-out floor, see trailSubFor()
 uniform float u_hueShift;
 uniform float u_satShift;
 uniform float u_threshold;
@@ -6979,10 +6980,12 @@ void main() {
     }
   }
   vec4 col = texture(u_tex, uv);
-  // Fade RGB multiplicatively
-  col.rgb *= u_fade;
+  // Fade RGB multiplicatively. The clamp only matters in a float target:
+  // additive overlap can push a texel past 1.0, and it would then linger
+  // longer than Length promises (an 8-bit target clamps by itself).
+  col.rgb = min(col.rgb, vec3(1.0)) * u_fade;
   // Also subtract a tiny amount to ensure eventual fadeout
-  col.rgb = max(vec3(0.0), col.rgb - 0.002);
+  col.rgb = max(vec3(0.0), col.rgb - u_sub);
   // Cut to black if below threshold (prevents grey residue)
   float brightness = max(max(col.r, col.g), col.b);
   if (brightness < u_threshold) {
@@ -6994,7 +6997,7 @@ void main() {
   // rates already scaled by the caller so their TOTAL effect by fade-out
   // matches the sliders' face values, independent of Length -- see
   // hueShiftPerFrame/satShiftPerFrame in renderBeamsGL().
-  if (u_hueShift > 0.001 || abs(u_satShift) > 0.001) {
+  if (u_hueShift != 0.0 || u_satShift != 0.0) {
     vec3 hsv = rgb2hsv(col.rgb);
     hsv.x = fract(hsv.x + u_hueShift);
     hsv.y = clamp(hsv.y + u_satShift, 0.0, 1.0);
@@ -7421,11 +7424,12 @@ precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform float u_mult;
+uniform float u_sub;
 uniform float u_threshold;
 out vec4 outColor;
 void main() {
   vec3 c = min(texture(u_tex, v_uv).rgb, vec3(1.0)) * u_mult;
-  c = max(vec3(0.0), c - 0.002);
+  c = max(vec3(0.0), c - u_sub);
   if (max(max(c.r, c.g), c.b) < u_threshold) c = vec3(0.0);
   outColor = vec4(c, 1.0);
 }`;
@@ -7575,43 +7579,19 @@ void main() {
     const w = glCanvas.width, h = glCanvas.height;
     if (trailTex && trailTex._w === w && trailTex._h === h) return;
     trailFilterApplied = null; // fresh textures below are created LINEAR; re-stamp the chosen filter
-    
-    // Create two textures for ping-pong rendering
     if (trailFBO) gl.deleteFramebuffer(trailFBO);
     if (trailTex) gl.deleteTexture(trailTex);
     if (trailTex2) gl.deleteTexture(trailTex2);
     if (trailFBO2) gl.deleteFramebuffer(trailFBO2);
-    
-    // First texture/FBO
-    trailTex = gl.createTexture();
-    trailTex._w = w; trailTex._h = h;
-    gl.bindTexture(gl.TEXTURE_2D, trailTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    
-    trailFBO = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, trailTex, 0);
-    
-    // Second texture/FBO for ping-pong
-    trailTex2 = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, trailTex2);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    
-    trailFBO2 = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO2);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, trailTex2, 0);
-    
-    // Track which is the "read" texture (starts with first)
-    trailPingPong = 0;
-
+    // Half-float when the device can render to it, same as the particle
+    // trails. Since the fade became time-based (trailFrameK) a 120/144 Hz
+    // screen fades by less per frame, and in an 8-bit target round(v * f)
+    // == v for a large part of the range once f is that close to 1: the
+    // trail would stall instead of fading. Falls back to RGBA8 (and the
+    // per-frame stall-breaker, see trailSubFor) where float isn't renderable.
+    const a = makeRenderTarget(w, h, fieldFloatOK); trailFBO = a.fbo; trailTex = a.tex;
+    const b = makeRenderTarget(w, h, fieldFloatOK); trailFBO2 = b.fbo; trailTex2 = b.tex;
+    trailPingPong = 0; // trailTex is the first "read" texture
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -8718,6 +8698,7 @@ void main() {
       gl.deleteFramebuffer(fbo); gl.deleteTexture(tex);
       return makeRenderTarget(w, h, false);
     }
+    tex._float = !!float; // the trail fades read this (trailSubFor)
     return { tex, fbo };
   }
 
@@ -9513,7 +9494,8 @@ void main() {
       // visible trail) whether you're looking at beams or particles.
       const len = Math.max(1, S.trails.length);
       const t = (len - 1) / 179;
-      const fadeRate = 0.995 * Math.pow(t, 0.5);
+      const fadeRate = 0.995 * Math.pow(t, 0.5);  // per 60 Hz frame
+      const k = trailFrameK();
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, writeFBO);
       gl.viewport(0, 0, w, h);
@@ -9523,7 +9505,8 @@ void main() {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, readTex);
       gl.uniform1i(uloc(particleFadeProg, 'u_tex'), 0);
-      gl.uniform1f(uloc(particleFadeProg, 'u_mult'), fadeRate);
+      gl.uniform1f(uloc(particleFadeProg, 'u_mult'), trailFadeFor(fadeRate, k));
+      gl.uniform1f(uloc(particleFadeProg, 'u_sub'), trailSubFor(readTex, k));
       // Same user-tunable Cutoff the beam trails use (Trails group).
       gl.uniform1f(uloc(particleFadeProg, 'u_threshold'), clamp(S.trails.cutoff ?? 0.015, 0, 0.06));
       // No kaleidoscope fold here: it is applied once, at final display —
@@ -10139,7 +10122,8 @@ void main() {
       // smear (the old floor was 0.75 — visible even at minimum).
       const len = Math.max(1, S.trails.length);
       const t = (len - 1) / 179; // 0 to 1
-      const fadeRate = 0.995 * Math.pow(t, 0.5);
+      const fadeRate = 0.995 * Math.pow(t, 0.5); // per 60 Hz frame
+      const k = trailFrameK();                    // this frame, in 60 Hz frames
 
       // Threshold to cut to black (prevents grey residue). User-tunable:
       // lower keeps faint interference layers alive far longer, higher
@@ -10154,19 +10138,21 @@ void main() {
       // (estimated lifetime in frames). Lifetime falls out of the actual fade
       // curve (fadeRate^k == threshold), with the threshold floored so a
       // pixel still has a finite estimated lifetime at Cutoff 0 (where it
-      // technically never mathematically reaches zero).
+      // technically never mathematically reaches zero). Lifetime is in 60 Hz
+      // frames, so the step is scaled by k for this frame's real duration.
       const effCutoff = Math.max(threshold, 0.0008);
       const lifetimeFrames = fadeRate > 0.0001 ? Math.log(effCutoff) / Math.log(fadeRate) : 1;
-      const hueShiftPerFrame = S.trails.hueShift / Math.max(1, lifetimeFrames);
-      const satShiftPerFrame = clamp(S.trails.satShift ?? 0, -1, 1) / Math.max(1, lifetimeFrames);
+      const hueShiftPerFrame = S.trails.hueShift / Math.max(1, lifetimeFrames) * k;
+      const satShiftPerFrame = clamp(S.trails.satShift ?? 0, -1, 1) / Math.max(1, lifetimeFrames) * k;
 
       // Feedback transform: + zoom expands the trail outward (sample a smaller
       // region), − zoom pulls it inward; spin rotates it each frame → spirals;
-      // drift shifts it sideways each frame → wind-blown streaks.
-      const fbScale = 1 - clamp(S.trails.fbZoom ?? 0, -0.5, 0.5);
-      const fbAngle = (S.trails.fbSpin ?? 0) * Math.PI / 180;
-      const fbDriftX = clamp(S.trails.fbDriftX ?? 0, -0.2, 0.2);
-      const fbDriftY = clamp(S.trails.fbDriftY ?? 0, -0.2, 0.2);
+      // drift shifts it sideways each frame → wind-blown streaks. The slider
+      // values are per 60 Hz frame; scaled by k like the fade.
+      const fbScale = Math.pow(1 - clamp(S.trails.fbZoom ?? 0, -0.5, 0.5), k);
+      const fbAngle = (S.trails.fbSpin ?? 0) * Math.PI / 180 * k;
+      const fbDriftX = clamp(S.trails.fbDriftX ?? 0, -0.2, 0.2) * k;
+      const fbDriftY = clamp(S.trails.fbDriftY ?? 0, -0.2, 0.2) * k;
 
       // Beat echo: on each detected beat S.beat.env spikes to 1 then decays
       // (at the existing Beat Detection "Decay" rate) regardless of whether
@@ -10175,7 +10161,7 @@ void main() {
       // envelope, so the trail "stamps" a ghost on the beat and then resumes
       // its normal continuous fade as the envelope relaxes. 0 = no effect.
       const beatEcho = clamp(S.trails.beatEcho ?? 0, 0, 1);
-      const effectiveFade = beatEcho > 0.001 ? fadeRate + (1 - fadeRate) * beatEcho * S.beat.env : fadeRate;
+      const effectiveFade = trailFadeFor(beatEcho > 0.001 ? fadeRate + (1 - fadeRate) * beatEcho * S.beat.env : fadeRate, k);
 
       // Step 1: Render to write FBO (faded previous + new beams)
       gl.bindFramebuffer(gl.FRAMEBUFFER, writeFBO);
@@ -10194,6 +10180,7 @@ void main() {
       gl.bindTexture(gl.TEXTURE_2D, readTex);
       gl.uniform1i(uloc(trailProg, 'u_tex'), 0);
       gl.uniform1f(uloc(trailProg, 'u_fade'), effectiveFade);
+      gl.uniform1f(uloc(trailProg, 'u_sub'), trailSubFor(readTex, k));
       gl.uniform1f(uloc(trailProg, 'u_hueShift'), hueShiftPerFrame / 360);
       gl.uniform1f(uloc(trailProg, 'u_satShift'), satShiftPerFrame);
       gl.uniform1f(uloc(trailProg, 'u_threshold'), threshold);
@@ -12130,6 +12117,20 @@ void main() {
 
   // Main loop
   let last = performance.now();
+  // Trails fade once per DRAWN frame, so a fixed per-frame rate made them
+  // half as long on a 120 Hz screen as on 60 Hz (and a dropped frame made
+  // them shorter still). Every trail rate is defined per 60 Hz frame;
+  // trailFrameK() is how many of those this frame stands for, and the fade,
+  // hue/saturation drift and feedback zoom/spin/drift are raised or
+  // multiplied by it. loopBody() sets frameDtSec (already clamped to 0.1 s).
+  let frameDtSec = 1 / 60;
+  function trailFrameK() { return clamp(frameDtSec * 60, 0, 6); }
+  function trailFadeFor(rate60, k) { return rate60 > 0 ? Math.pow(rate60, k) : 0; }
+  // The small linear subtraction that guarantees the fade ends. In a float
+  // target it scales with time like the rest. In an 8-bit target it must
+  // stay a full 0.002 per frame: anything under half a step (1/510) rounds
+  // away and the trail stalls at a grey level.
+  function trailSubFor(tex, k) { return tex && tex._float ? 0.002 * k : 0.002; }
   let loopRafId = 0;
   let isTabVisible = !document.hidden;
   // ---- Audio Reactive ----
@@ -13022,6 +13023,7 @@ void main() {
     last = t;
     // Clamp dt to prevent huge jumps after backgrounding (max 100ms = 10fps floor)
     const dtSec = Math.min(rawDt, 100) / 1000;
+    frameDtSec = dtSec;
 
     // Update transition
     updateTransition(t);

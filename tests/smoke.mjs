@@ -239,6 +239,44 @@ result.sceneRoundTrip = await page.evaluate(() => {
   result.rebuildLeak = { before, after };
 }
 
+// Trail fade is time-based, not per frame: the same half second must fade
+// a trail by the same amount at 30 and 144 Hz. Before the fix a 144 Hz
+// screen kept 0.43 of a Length-180 beam trail where 60 Hz kept 0.75.
+// Fresh page per run, so both start from identical state.
+result.trailRate = {};
+for (const mode of ['beams', 'particles']) {
+  for (const hz of [30, 144]) {
+    const p = await browser.newPage({ viewport: { width: 800, height: 700 } });
+    await stubOutsideNetwork(p, server.url);
+    p.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p.goto(server.url);
+    await p.waitForFunction(() => window.Voidulator, null, { timeout: 15000 });
+    result.trailRate[mode + hz] = await p.evaluate(({ mode, hz }) => {
+      const V = window.Voidulator, S = V.S;
+      let t = 1000; V.step(t);
+      const step = (dt, n) => { for (let i = 0; i < n; i++) { t += dt; V.step(t); } };
+      Object.assign(S.trails, { enabled: true, length: 180, cutoff: 0 });
+      if (mode === 'particles') {
+        Object.assign(S.particles, { enabled: true, gravityStrength: 0, attractStrength: 0, spawnRate: 0 });
+        for (let i = 0; i < 40; i++) V.spawnParticle(200 + i * 8, 300);
+      }
+      step(1000 / 60, 30);  // lay the trail down at 60 Hz in both runs
+      if (mode === 'particles') V.clearLiveParticles(); else S.showBeams = false;
+      const gl = document.getElementById('gl'), ctx = gl.getContext('webgl2');
+      const total = () => {
+        const b = new Uint8Array(gl.width * gl.height * 4);
+        ctx.readPixels(0, 0, gl.width, gl.height, ctx.RGBA, ctx.UNSIGNED_BYTE, b);
+        let s = 0; for (let i = 0; i < b.length; i += 4) s += b[i] + b[i + 1] + b[i + 2];
+        return s;
+      };
+      step(1000 / hz, Math.round(0.1 * hz)); const a = total();
+      step(1000 / hz, Math.round(0.5 * hz)); const b = total();
+      return a > 0 ? b / a : -1;
+    }, { mode, hz });
+    await p.close();
+  }
+}
+
 await browser.close();
 server.close();
 
@@ -293,6 +331,13 @@ if (result.litHostile < 50) {
   const { before, after } = result.rebuildLeak;
   if (after.listeners > before.listeners || after.nodes > before.nodes) {
     console.error('FAIL: panel rebuilds leak listeners or nodes: ' + JSON.stringify(result.rebuildLeak));
+    process.exit(1);
+  }
+}
+for (const mode of ['beams', 'particles']) {
+  const lo = result.trailRate[mode + 30], hi = result.trailRate[mode + 144];
+  if (!(lo > 0.3 && hi > 0.3 && Math.abs(lo - hi) < 0.03)) {
+    console.error(`FAIL: ${mode} trail fade depends on frame rate: kept ${lo} at 30 Hz, ${hi} at 144 Hz over 0.5 s`);
     process.exit(1);
   }
 }
