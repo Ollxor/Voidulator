@@ -109,10 +109,64 @@ const result = await page.evaluate(() => {
     glError: ctx.getError(), canvas: gl.width + 'x' + gl.height };
 });
 
+// WebGL context loss → restore. Phones drop the context (backgrounding, low
+// memory); without the handlers the canvas stays black forever. Lose it,
+// step frames while lost (must not throw: gl.create* returns null then),
+// restore, and check every render path re-allocates and draws again.
+result.contextLoss = await page.evaluate(async () => {
+  const V = window.Voidulator;
+  let t = performance.now() + 1e5;
+  const drive = n => { for (let i = 0; i < n; i++) { t += 16.7; V.step(t); } };
+  const gl = document.getElementById('gl');
+  const ctx = gl.getContext('webgl2');
+  const countLit = () => {
+    const buf = new Uint8Array(gl.width * gl.height * 4);
+    ctx.readPixels(0, 0, gl.width, gl.height, ctx.RGBA, ctx.UNSIGNED_BYTE, buf);
+    let lit = 0;
+    for (let i = 0; i < buf.length; i += 4) if (buf[i] + buf[i + 1] + buf[i + 2] > 10) lit++;
+    return lit;
+  };
+  const ext = ctx.getExtension('WEBGL_lose_context');
+  if (!ext) return { skipped: 'no WEBGL_lose_context' };
+  // Start with every lazily-allocated target alive, so restore has to replace them
+  V.S.trails.enabled = true; V.S.bloom.enabled = true; drive(5);
+  const once = (type) => new Promise((res, rej) => {
+    gl.addEventListener(type, res, { once: true });
+    setTimeout(() => rej(new Error('timed out waiting for ' + type)), 5000);
+  });
+  const lost = once('webglcontextlost');
+  ext.loseContext();
+  await lost;
+  drive(10); // must be a no-op, not a crash
+  await new Promise(r => setTimeout(r, 100));
+  const restored = once('webglcontextrestored');
+  ext.restoreContext();
+  await restored;
+  const litBeforeRedraw = countLit(); // fresh buffer: proves litBeams below is a new render
+  drive(20);
+  const litBeams = countLit();
+  V.S.field.enabled = true; V.S.showBeams = false; drive(30);
+  const litField = countLit();
+  V.S.field.enabled = false; V.S.showBeams = true;
+  V.S.particles.enabled = true; V.S.showBeams = false;
+  for (let i = 0; i < 40; i++) V.spawnParticle?.(gl.clientWidth / 2, gl.clientHeight / 2, 0);
+  drive(20);
+  const litParticles = countLit();
+  V.S.particles.enabled = false; V.S.showBeams = true; drive(5);
+  return { litBeforeRedraw, litBeams, litField, litParticles, glError: ctx.getError(), isLost: ctx.isContextLost() };
+});
+
 await browser.close();
 server.close();
 
 console.log('Smoke result:', JSON.stringify(result, null, 2));
+{
+  const c = result.contextLoss;
+  if (!c.skipped && (c.isLost || c.glError !== 0 || c.litBeforeRedraw !== 0 || c.litBeams < 50 || c.litParticles < 50)) {
+    console.error('FAIL: no recovery after WebGL context loss: ' + JSON.stringify(c));
+    process.exit(1);
+  }
+}
 if (errors.length) {
   console.error('FAIL: page/console errors:\n' + errors.join('\n'));
   process.exit(1);

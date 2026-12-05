@@ -7182,6 +7182,51 @@ void main() {
     setBlendMode('normal');
   }
 
+  // === WebGL context loss ===
+  // Phones (and desktop GPU resets) can drop the context: backgrounding, low
+  // memory, driver restarts. Without handling, every GL object is dead and
+  // the canvas stays black until reload. preventDefault() on 'lost' is what
+  // asks the browser to restore it at all; on 'restored' we rebuild.
+  //
+  // While lost, loop() skips the frame entirely. That matters beyond saving
+  // work: gl.create* returns null on a lost context, so an ensure*() helper
+  // running then would store null and crash on `tex._w = w`.
+  //
+  // Rebuild = forget every handle, then glInit(). Programs/buffers come back
+  // from glInit; render targets and mask textures are all lazily created
+  // behind "exists and right size/key" checks, so nulling them (and their
+  // keys) makes the next frame re-allocate them. Trail, field and phosphor
+  // CONTENT is lost — acceptable; it rebuilds within a second.
+  // A NEW GL object kept in a module variable must be added here.
+  let glLost = false;
+  function forgetGLResources() {
+    trailFBO = trailTex = trailFBO2 = trailTex2 = null; trailPingPong = 0;
+    trailFilterApplied = null;
+    sceneFBO = sceneTex = null;
+    bloomFBOA = bloomTexA = bloomFBOB = bloomTexB = null;
+    coverageFBO = coverageTex = overlapMaskFBO = overlapMaskTex = null;
+    fieldFBO = [null, null]; fieldTex = [null, null]; fieldPing = 0; fieldImpulses = [];
+    fieldMaskTex = null; fieldMaskKey = null;
+    trailMaskTex = null; trailMaskKey = null;
+    trailWallFieldTex = null; trailWallFieldKey = null;
+    particleTrailFBO = particleTrailTex = particleTrailFBO2 = particleTrailTex2 = null;
+    particleTrailPingPong = 0;
+  }
+  function installContextLossHandlers() {
+    glCanvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      glLost = true;
+      console.warn('Voidulator: WebGL context lost — waiting for restore');
+    }, false);
+    glCanvas.addEventListener('webglcontextrestored', () => {
+      forgetGLResources();
+      glInit();
+      resize();
+      glLost = false;
+      console.warn('Voidulator: WebGL context restored');
+    }, false);
+  }
+
   function makeProgram(vsSrc, fsSrc) {
     const v = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(v, vsSrc); gl.compileShader(v);
     const f = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(f, fsSrc); gl.compileShader(f);
@@ -12328,6 +12373,9 @@ void main() {
   }
 
   function loopBody(t) {
+    // Context lost: skip the whole frame (see installContextLossHandlers).
+    // `last` keeps advancing so the first frame back doesn't see a huge dt.
+    if (glLost) { last = t; return; }
     const rawDt = t - last;
     last = t;
     // Clamp dt to prevent huge jumps after backgrounding (max 100ms = 10fps floor)
@@ -16014,6 +16062,7 @@ void main() {
     loadMode();
     
     glInit();
+    installContextLossHandlers();
     resize();
     window.addEventListener('resize', resize);
     // A ResizeObserver on the stage catches layout changes that don't fire a

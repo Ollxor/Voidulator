@@ -43,6 +43,15 @@ requestAnimationFrame
 
 The WebGL canvas (`#gl`) and the 2D overlay canvas (`#overlay`) are stacked absolutely inside `.stage`. The render loop pauses when the tab is hidden (`visibilitychange`) and resumes cleanly. `dt` is clamped to 100 ms to prevent jumps on tab restore.
 
+### WebGL context loss (2026-12-05)
+
+`installContextLossHandlers()` (next to `glInit`) handles `webglcontextlost`/`webglcontextrestored` on `#gl`. Phones drop the context on backgrounding or low memory; before this the canvas stayed black until reload.
+
+- **`preventDefault()` on `lost` is what lets the browser restore at all.** Without it no `restored` event ever comes.
+- **While lost, `loopBody()` returns at the top** (and keeps `last` current). This isn't only to save work: `gl.create*` returns `null` on a lost context, so an `ensure*()` helper running then stores null and throws on `tex._w = w`.
+- **Restore = `forgetGLResources()` + `glInit()` + `resize()`.** Programs and buffers come back from `glInit`. Every render target and mask texture is allocated lazily behind an "exists and right size/key" check, so nulling the handles (and `fieldMaskKey`/`trailMaskKey`/`trailWallFieldKey`, `trailFilterApplied`) makes the next frame re-create them. Trail, field and phosphor contents are lost; they rebuild within a second. **A new GL object kept in a module variable must be added to `forgetGLResources()`**, or it survives as a dead handle and that path draws nothing after a restore.
+- Covered by the last section of `tests/smoke.mjs` (see `testing-ci.md`).
+
 ### Vertex buffer
 Beam geometry writes into a persistent, growable `Float32Array` (`vertBuf`) rather than allocating per frame. When the required size exceeds the allocated size, the buffer doubles.
 
