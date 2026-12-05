@@ -380,16 +380,26 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
 {
   const r = await page.evaluate(() => {
     const S = Voidulator.S, cv = document.getElementById('gl'), gl = cv.getContext('webgl2');
-    const litCount = () => {
-      const px = new Uint8Array(cv.width * cv.height * 4);
-      gl.readPixels(0, 0, cv.width, cv.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      let n = 0;
-      for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] > 20) n++;
-      return n;
+    // Light each particle puts out: summed red channel in a window around
+    // its centre (all particles are pure red, spaced 10px apart, so the
+    // windows never overlap). readPixels rows are bottom-up.
+    const energies = () => {
+      const W = cv.width, H = cv.height, d = S.dpr;
+      const px = new Uint8Array(W * H * 4);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return Voidulator.liveParticles.map(p => {
+        const cx = Math.round(p.x * d), cy = Math.round(H - p.y * d);
+        const rad = Math.ceil(4.5 * d);
+        let e = 0, partial = 0;
+        for (let y = cy - rad; y <= cy + rad; y++) for (let x = cx - rad; x <= cx + rad; x++) {
+          const v = px[(y * W + x) * 4];
+          e += v; if (v > 8 && v < 247) partial++;
+        }
+        return { e, partial };
+      });
     };
-    // 60 shapes laid out on deliberately NON-integer coordinates: a shape too
-    // small to rasterise reliably shows up as a count below 60, because
-    // whether it lights a pixel depends on its sub-pixel position.
+    // 60 shapes laid out on deliberately NON-integer coordinates, so any
+    // dependence on sub-pixel position shows up as spread between them.
     const grid = (shape, size) => {
       __setup({ shape: 'circle', particles: { shape, size, gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 200, groups: 1, spawnSpread: 0, spawnCone: 360, spawnSpeed: [0, 0] } });
       S.particles.palette = [{ h: 0, s: 100, l: 50 }];
@@ -403,23 +413,62 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
       });
       let t = performance.now();
       for (let i = 0; i < 3; i++) { t += 1000 / 60; Voidulator.step(t); }
-      return litCount();
+      const es = energies().map(o => o.e);
+      const tot = es.reduce((a, b) => a + b, 0);
+      return { min: Math.min(...es), max: Math.max(...es), tot };
     };
     const out = { min: {}, mid: {} };
     for (const sh of ['point', 'circle', 'triangle', 'square', 'pentagon', 'hexagon']) {
       out.min[sh] = grid(sh, 0.5);
       out.mid[sh] = grid(sh, 3);
     }
+    // Antialiasing: a size-6 circle must have a soft rim of partially
+    // covered pixels, not a hard 0/255 stair-step edge.
+    grid('circle', 6);
+    out.rim = energies().reduce((a, o) => a + o.partial, 0) / 60;
     out.glError = gl.getError();
     return out;
   });
-  ok('every shape at the minimum size draws exactly one pixel per particle, none dropped',
-    Object.values(r.min).every(v => v === 60), JSON.stringify(r.min));
-  ok('Point scales with the Size slider like the other shapes',
-    r.mid.point > r.min.point * 8, `${r.min.point} lit at size 0.5 → ${r.mid.point} at size 3`);
-  ok('the polygon shapes are still polygons above the point threshold',
-    r.mid.triangle < r.mid.hexagon && r.mid.hexagon < r.mid.circle && r.glError === 0,
-    `triangle ${r.mid.triangle} < hexagon ${r.mid.hexagon} < circle ${r.mid.circle}`);
+  ok('every shape at the minimum size still puts out light, none dropped',
+    Object.values(r.min).every(v => v.min > 0), JSON.stringify(r.min));
+  ok('sub-pixel particles shine the same wherever they sit on the pixel grid (no twinkle)',
+    Object.values(r.min).every(v => v.max <= v.min * 1.15) && Object.values(r.mid).every(v => v.max <= v.min * 1.15),
+    Object.entries(r.min).map(([k, v]) => `${k} ${v.min}-${v.max}`).join(', '));
+  ok('light scales with area: Point at size 3 is ~36x size 0.5',
+    r.mid.point.tot > r.min.point.tot * 25 && r.mid.point.tot < r.min.point.tot * 50,
+    `${r.min.point.tot} at size 0.5 -> ${r.mid.point.tot} at size 3`);
+  ok('the polygon shapes are still polygons (area: triangle < hexagon < circle)',
+    r.mid.triangle.tot < r.mid.hexagon.tot && r.mid.hexagon.tot < r.mid.circle.tot && r.glError === 0,
+    `triangle ${r.mid.triangle.tot} < hexagon ${r.mid.hexagon.tot} < circle ${r.mid.circle.tot}`);
+  ok('edges are antialiased (soft rim of partially covered pixels)',
+    r.rim >= 6, `${r.rim.toFixed(1)} partial pixels per size-6 circle`);
+}
+
+// ---- 14. Particle trails fade all the way to black (no 8-bit residue) ----
+{
+  const r = await page.evaluate(() => {
+    const S = Voidulator.S, cv = document.getElementById('gl'), gl = cv.getContext('webgl2');
+    __setup({ shape: 'circle', particles: { shape: 'circle', size: 8, gravityMode: 'off', friction: 0, bounciness: 1, maxCount: 200, groups: 1, spawnSpread: 0, spawnCone: 360, spawnSpeed: [0, 0] } });
+    S.particles.palette = [{ h: 0, s: 0, l: 100 }];
+    S.trails.enabled = true; S.trails.length = 180; S.bloom.enabled = false;
+    const c = __center();
+    Voidulator.spawnParticleBurst(c.x, c.y, 1, 0);
+    let t = performance.now();
+    for (let i = 0; i < 30; i++) { t += 1000 / 60; Voidulator.step(t); }
+    Voidulator.liveParticles.length = 0;
+    const lit = () => {
+      const px = new Uint8Array(cv.width * cv.height * 4);
+      gl.readPixels(0, 0, cv.width, cv.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      let n = 0; for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] > 0) n++;
+      return n;
+    };
+    t += 1000 / 60; Voidulator.step(t);
+    const start = lit();
+    for (let i = 0; i < 900; i++) { t += 1000 / 60; Voidulator.step(t); }
+    return { start, end: lit() };
+  });
+  ok('a max-length particle trail fades to pure black once the particle is gone',
+    r.start > 50 && r.end === 0, `${r.start} lit px just after removal -> ${r.end} after 15 s`);
 }
 
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));

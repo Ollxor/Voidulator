@@ -6451,7 +6451,7 @@
   // simple accumulation trail (see renderParticlesGL) driven by the SAME
   // Trails Enabled/Length controls beams use, without touching the beam
   // trail pipeline's own FBOs at all.
-  let particleProg, particleBuf;
+  let particleProg, particleBuf, particleCornerBuf, particleFadeProg;
   let particleVertBuf = new Float32Array(16384);
   let particleVertCount = 0;
   let particleTrailFBO, particleTrailTex, particleTrailFBO2, particleTrailTex2, particleTrailPingPong = 0;
@@ -7092,36 +7092,91 @@ void main() {
     waveColorProg = makeProgram(copyVs, waveColorFs);
 
     // === Particle shader ===
-    // Deliberately minimal — flat-filled colour per particle, no per-pixel
-    // glow/edge shaping of its own. Any glow comes from the existing bloom
-    // pass on top (ensureBloomTargets/runBloom, same as everything else),
-    // not from this shader, so a triangle/pentagon/hexagon particle still
-    // reads as that shape rather than blurring toward a soft circle.
+    // One instanced quad per particle; the fragment shader evaluates the
+    // shape's signed distance (true circle, or a regular n-gon pointing up)
+    // and turns it into coverage over a one-DEVICE-pixel ramp. That is the
+    // antialiasing: particles draw into RGBA8 offscreen targets (sceneFBO,
+    // the trail pair) which have no MSAA, so the canvas's own antialias
+    // never applies to them — flat-filled triangles there had hard, crawling
+    // stair-step edges, and the 'circle' was a visible 14-gon. Still a
+    // flat colour, no glow of its own: glow is bloom's job, so a triangle
+    // particle still reads as a triangle.
+    //
+    // Output is PREMULTIPLIED (rgb * coverage). Screen/lighten/difference
+    // blend on rgb alone, so that is the only form in which an edge pixel's
+    // partial coverage reaches them; drawParticleVerts() switches normal and
+    // additive to their premultiplied blend funcs to match.
     const particleVs = `#version 300 es
 precision highp float;
-in vec2 a_pos; in vec3 a_col; in float a_alpha;
+in vec2 a_corner;                       // per vertex: quad corner, -1..1
+in vec2 a_pos; in vec3 a_col; in float a_alpha; // per instance
 uniform vec2 u_res;
-uniform float u_pointSize;
-out vec3 v_col; out float v_alpha;
+uniform float u_radius;                 // drawn circumradius, CSS px
+uniform float u_dpr;
+out vec3 v_col; out float v_alpha; out vec2 v_local;
 void main() {
-  vec2 clip = (a_pos / u_res) * 2.0 - 1.0;
+  // One device pixel of margin so the AA ramp outside the edge isn't cut off.
+  float half_ = u_radius + 1.0 / u_dpr;
+  v_local = a_corner * half_;           // CSS px from the centre, y down
+  vec2 clip = ((a_pos + v_local) / u_res) * 2.0 - 1.0;
   clip.y = -clip.y;
   gl_Position = vec4(clip, 0.0, 1.0);
-  // Ignored entirely when the draw is TRIANGLES, which is every shape but
-  // 'point'. Points are drawn as GL_POINTS rather than as a tiny quad
-  // because a sub-pixel quad is not reliably rasterised at all — it can miss
-  // every sample centre and simply vanish, or flicker as it moves — whereas
-  // a point of size 1 always lights exactly one pixel, crisply.
-  gl_PointSize = u_pointSize;
   v_col = a_col; v_alpha = a_alpha;
 }`;
     const particleFs = `#version 300 es
 precision highp float;
-in vec3 v_col; in float v_alpha;
+in vec3 v_col; in float v_alpha; in vec2 v_local;
+uniform float u_radius;
+uniform float u_sides;                  // 0 = circle
+uniform float u_dpr;
+uniform float u_alphaScale;             // area compensation for sub-pixel sizes
 out vec4 outColor;
-void main() { outColor = vec4(v_col, v_alpha); }`;
+const float PI = 3.14159265;
+void main() {
+  float d;
+  if (u_sides < 2.5) {
+    d = length(v_local) - u_radius;
+  } else {
+    // Distance to the edge line of whichever sector this fragment is in.
+    // Exact inside and along the edges; just outside a corner it slightly
+    // under-reads, which only rounds the corner tip within the AA ramp.
+    float stp = 2.0 * PI / u_sides;
+    float rot = -0.5 * PI;              // first vertex straight up (y-down space)
+    float k = floor((atan(v_local.y, v_local.x) - rot) / stp);
+    float na = rot + (k + 0.5) * stp;
+    d = dot(v_local, vec2(cos(na), sin(na))) - u_radius * cos(PI / u_sides);
+  }
+  float cov = clamp(0.5 - d * u_dpr, 0.0, 1.0) * v_alpha * u_alphaScale;
+  if (cov <= 0.0) discard;
+  outColor = vec4(v_col * cov, cov);
+}`;
     particleProg = makeProgram(particleVs, particleFs);
     particleBuf = gl.createBuffer();
+    particleCornerBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, particleCornerBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+    // Particle trail fade. The plain blit (rgb * mult) never reaches zero:
+    // in an 8-bit target round(v * 0.995) == v for every v under ~100/255,
+    // so long trails left a permanent grey smear. Same cure as the beam
+    // trail shader: a small subtraction plus the user's Cutoff threshold.
+    // The clamp matters for the float targets — additive overlap can push a
+    // texel past 1.0, and an unclamped value would fade from there and
+    // linger longer than Length promises.
+    const particleFadeFs = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_tex;
+uniform float u_mult;
+uniform float u_threshold;
+out vec4 outColor;
+void main() {
+  vec3 c = min(texture(u_tex, v_uv).rgb, vec3(1.0)) * u_mult;
+  c = max(vec3(0.0), c - 0.002);
+  if (max(max(c.r, c.g), c.b) < u_threshold) c = vec3(0.0);
+  outColor = vec4(c, 1.0);
+}`;
+    particleFadeProg = makeProgram(copyVs, particleFadeFs);
 
     gl.enable(gl.BLEND);
     setBlendMode('normal');
@@ -8155,11 +8210,12 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
   }
 
   // ---- Bloom pipeline ----
-  function makeRenderTarget(w, h) {
+  function makeRenderTarget(w, h, float) {
     const tex = gl.createTexture();
     tex._w = w; tex._h = h;
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    if (float) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -8167,6 +8223,10 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
     const fbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    if (float && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.deleteFramebuffer(fbo); gl.deleteTexture(tex);
+      return makeRenderTarget(w, h, false);
+    }
     return { tex, fbo };
   }
 
@@ -8806,17 +8866,23 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
     }
   }
 
-  // Same shape vocabulary as widthWave/room shape. 'circle' has no discrete
-  // side count of its own, so it's approximated with enough segments to
-  // read as round at the particle sizes this slider actually reaches.
-  // 'point' has no sides — it is drawn as a GL point, not a polygon. It is
-  // in the table so shape lookups stay total; the renderer branches before
-  // ever using the value.
-  const PARTICLE_SIDES = { point: 0, circle: 14, triangle: 3, square: 4, pentagon: 5, hexagon: 6 };
-  // Which primitive the current particle vertex buffer holds. Set by
-  // renderParticlesGL() before it draws, read by drawParticleVerts(), which
-  // is called from two places and must agree with whatever was just built.
-  let particlePrim = 'tri', particlePointPx = 1;
+  // Same shape vocabulary as widthWave/room shape. 0 sides = a true circle
+  // (the SDF shader draws it exactly; it used to be a 14-gon). 'point' is a
+  // round dot that follows the Size slider, i.e. the same as 'circle' now
+  // that both are antialiased; it stays in the table so saved scenes load.
+  const PARTICLE_SIDES = { point: 0, circle: 0, triangle: 3, square: 4, pentagon: 5, hexagon: 6 };
+  // Smallest radius actually drawn, in DEVICE px (2 px across). Anything
+  // smaller is drawn at this size with its alpha scaled down by the area
+  // ratio, so it keeps its true brightness but its light lands on a
+  // fixed-size footprint whose AA ramp moves smoothly with sub-pixel
+  // position. Drawing it at true size instead makes the coverage depend on
+  // where it sits relative to the pixel grid — a slow swarm visibly
+  // twinkles. (v1.67 used 1-px GL points here: never dropped, but they
+  // snapped from pixel to pixel.)
+  const PARTICLE_MIN_DEV_RADIUS = 1.0;
+  // Uniforms for the current particle draw. Set by renderParticlesGL() and
+  // read by drawParticleVerts(), which is called from two places.
+  let particleDrawRadius = 1, particleDrawSides = 0, particleAlphaScale = 1;
 
   function particleVertReserve(n) {
     if (particleVertCount + n > particleVertBuf.length) {
@@ -8828,31 +8894,6 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
     }
   }
 
-  // Appends one filled regular polygon as `sides` independent triangles
-  // (TRIANGLES, not TRIANGLE_FAN — a fan resets per drawArrays call, which
-  // would mean one draw call per particle; flat triangles let every live
-  // particle batch into the SAME buffer and the SAME single draw call).
-  function pushParticleShape(cx, cy, size, sides, r, g, b, alpha) {
-    particleVertReserve(sides * 3 * 6);
-    const step = (Math.PI * 2) / sides;
-    const rot = -Math.PI / 2; // point "up" — arbitrary but consistent
-    let prevX = cx + Math.cos(rot) * size, prevY = cy + Math.sin(rot) * size;
-    for (let i = 1; i <= sides; i++) {
-      const ang = rot + step * i;
-      const x = cx + Math.cos(ang) * size, y = cy + Math.sin(ang) * size;
-      particleVertBuf[particleVertCount++] = cx;    particleVertBuf[particleVertCount++] = cy;
-      particleVertBuf[particleVertCount++] = r;     particleVertBuf[particleVertCount++] = g;     particleVertBuf[particleVertCount++] = b;
-      particleVertBuf[particleVertCount++] = alpha;
-      particleVertBuf[particleVertCount++] = prevX; particleVertBuf[particleVertCount++] = prevY;
-      particleVertBuf[particleVertCount++] = r;     particleVertBuf[particleVertCount++] = g;     particleVertBuf[particleVertCount++] = b;
-      particleVertBuf[particleVertCount++] = alpha;
-      particleVertBuf[particleVertCount++] = x;     particleVertBuf[particleVertCount++] = y;
-      particleVertBuf[particleVertCount++] = r;     particleVertBuf[particleVertCount++] = g;     particleVertBuf[particleVertCount++] = b;
-      particleVertBuf[particleVertCount++] = alpha;
-      prevX = x; prevY = y;
-    }
-  }
-
   function ensureParticleTrailFBO() {
     const w = glCanvas.width, h = glCanvas.height;
     if (particleTrailTex && particleTrailTex._w === w && particleTrailTex._h === h) return;
@@ -8860,15 +8901,23 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
     if (particleTrailTex) gl.deleteTexture(particleTrailTex);
     if (particleTrailFBO2) gl.deleteFramebuffer(particleTrailFBO2);
     if (particleTrailTex2) gl.deleteTexture(particleTrailTex2);
-    const a = makeRenderTarget(w, h); particleTrailFBO = a.fbo; particleTrailTex = a.tex;
-    const b = makeRenderTarget(w, h); particleTrailFBO2 = b.fbo; particleTrailTex2 = b.tex;
+    // Half-float when the device can render to it: an 8-bit target can't
+    // hold the small per-frame decrements of a long trail, so the fade
+    // stair-steps (visible banding on the tail) before it reaches the cutoff.
+    const a = makeRenderTarget(w, h, fieldFloatOK); particleTrailFBO = a.fbo; particleTrailTex = a.tex;
+    const b = makeRenderTarget(w, h, fieldFloatOK); particleTrailFBO2 = b.fbo; particleTrailTex2 = b.tex;
   }
 
   function drawParticleVerts(fbo, w, h, clear) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.viewport(0, 0, w, h);
     if (clear) { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+    const n = particleVertCount / 6;
+    if (n <= 0) return;
     gl.useProgram(particleProg);
+    const pcorner = aloc(particleProg, 'a_corner');
+    gl.bindBuffer(gl.ARRAY_BUFFER, particleCornerBuf);
+    gl.enableVertexAttribArray(pcorner); gl.vertexAttribPointer(pcorner, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, particleBuf);
     gl.bufferData(gl.ARRAY_BUFFER, particleVertBuf.subarray(0, particleVertCount), gl.DYNAMIC_DRAW);
     const stride = 6 * 4;
@@ -8876,12 +8925,25 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
     gl.enableVertexAttribArray(ppos); gl.vertexAttribPointer(ppos, 2, gl.FLOAT, false, stride, 0);
     gl.enableVertexAttribArray(pcol); gl.vertexAttribPointer(pcol, 3, gl.FLOAT, false, stride, 8);
     gl.enableVertexAttribArray(palpha); gl.vertexAttribPointer(palpha, 1, gl.FLOAT, false, stride, 20);
+    gl.vertexAttribDivisor(ppos, 1); gl.vertexAttribDivisor(pcol, 1); gl.vertexAttribDivisor(palpha, 1);
     gl.uniform2f(uloc(particleProg, 'u_res'), glCanvas.width / S.dpr, glCanvas.height / S.dpr);
-    gl.uniform1f(uloc(particleProg, 'u_pointSize'), particlePointPx);
+    gl.uniform1f(uloc(particleProg, 'u_radius'), particleDrawRadius);
+    gl.uniform1f(uloc(particleProg, 'u_sides'), particleDrawSides);
+    gl.uniform1f(uloc(particleProg, 'u_dpr'), S.dpr);
+    gl.uniform1f(uloc(particleProg, 'u_alphaScale'), particleAlphaScale);
+    // The shader outputs premultiplied colour (see particleFs); normal and
+    // additive are the two modes whose blend func multiplies by src alpha
+    // again, so they get their premultiplied equivalents for this draw.
     setBlendMode(S.blendMode);
-    if (particleVertCount > 0) {
-      gl.drawArrays(particlePrim === 'point' ? gl.POINTS : gl.TRIANGLES, 0, particleVertCount / 6);
-    }
+    if (S.blendMode === 'additive') gl.blendFunc(gl.ONE, gl.ONE);
+    else if (!['screen', 'lighten', 'difference'].includes(S.blendMode)) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    // Divisors are per attribute LOCATION, shared by every program on the
+    // default vertex array — leave one at 1 and some other pass's attribute
+    // at the same index reads one value per instance instead of per vertex.
+    gl.vertexAttribDivisor(ppos, 0); gl.vertexAttribDivisor(pcol, 0); gl.vertexAttribDivisor(palpha, 0);
+    gl.disableVertexAttribArray(pcorner);
+    setBlendMode(S.blendMode);
   }
 
   // Mirrors renderField()'s overall shape (self-contained simulation, draws
@@ -8909,7 +8971,7 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
   function renderParticlesGL(timeSec) {
     const P = S.particles;
     const size = Math.max(0.1, P.size);
-    const sides = PARTICLE_SIDES[P.shape] || 14;
+    const sides = PARTICLE_SIDES[P.shape] ?? 0;
     particleVertCount = 0;
     // A colour depends only on the particle's GROUP and the three global
     // colour offsets, so it is at most a handful of distinct values — but it
@@ -8918,37 +8980,27 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
     // frame. Same collapse-to-a-table fix, and same reasoning, as
     // ensureRingRainbowLUT() above.
     const lut = ensureParticleColorLUT();
-    // gl_PointSize is in DEVICE pixels, and size is a CSS-px radius, so the
-    // on-screen diameter is size * 2 * dpr — the same size the polygon
-    // shapes get out of the same slider.
-    const pxDiameter = size * 2 * S.dpr;
-    // Below about a pixel and a half across, EVERY shape is drawn as a point,
-    // not just the 'point' shape. A polygon that small is split into
-    // triangles that are each far under a pixel, and a triangle covering no
-    // sample centre is not drawn at all: measured at size 0.5, only ~40 of 60
-    // identical shapes lit a pixel, and which ones depended on their
-    // sub-pixel position — so a moving swarm visibly blinks. A GL point of
-    // size 1 always lights exactly one pixel. Nothing is lost by the switch:
-    // at that scale a triangle and a hexagon are the same one or two pixels.
-    particlePrim = (P.shape === 'point' || pxDiameter < 1.5) ? 'point' : 'tri';
-    if (particlePrim === 'point') {
-      // Floored at one device pixel — the whole point of the shape — and
-      // capped because a gl_PointSize past an implementation's
-      // ALIASED_POINT_SIZE_RANGE is silently clamped anyway; 64 is
-      // comfortably inside every implementation's range.
-      particlePointPx = clamp(pxDiameter, 1, 64);
-      for (const p of liveParticles) {
-        const c = lut[p.group % lut.length];
-        particleVertReserve(6);
-        particleVertBuf[particleVertCount++] = p.x; particleVertBuf[particleVertCount++] = p.y;
-        particleVertBuf[particleVertCount++] = c[0]; particleVertBuf[particleVertCount++] = c[1]; particleVertBuf[particleVertCount++] = c[2];
-        particleVertBuf[particleVertCount++] = 1;
-      }
+    // One 6-float record per particle (centre, rgb, alpha) — an instance of
+    // the SDF quad. See PARTICLE_MIN_DEV_RADIUS for the sub-pixel rule:
+    // below it every shape is drawn as the same small disc (at that scale a
+    // triangle and a hexagon are indistinguishable anyway) with its alpha
+    // scaled so the total light it puts out still matches its true area.
+    const minR = PARTICLE_MIN_DEV_RADIUS / S.dpr;
+    if (size < minR) {
+      particleDrawRadius = minR;
+      particleDrawSides = 0;
+      particleAlphaScale = (size / minR) * (size / minR);
     } else {
-      for (const p of liveParticles) {
-        const c = lut[p.group % lut.length];
-        pushParticleShape(p.x, p.y, size, sides, c[0], c[1], c[2], 1);
-      }
+      particleDrawRadius = size;
+      particleDrawSides = sides;
+      particleAlphaScale = 1;
+    }
+    particleVertReserve(liveParticles.length * 6);
+    for (const p of liveParticles) {
+      const c = lut[p.group % lut.length];
+      particleVertBuf[particleVertCount++] = p.x; particleVertBuf[particleVertCount++] = p.y;
+      particleVertBuf[particleVertCount++] = c[0]; particleVertBuf[particleVertCount++] = c[1]; particleVertBuf[particleVertCount++] = c[2];
+      particleVertBuf[particleVertCount++] = 1;
     }
 
     ensureBloomTargets();
@@ -8972,14 +9024,17 @@ void main() { outColor = vec4(v_col, v_alpha); }`;
       gl.viewport(0, 0, w, h);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.useProgram(blitProg);
+      gl.useProgram(particleFadeProg);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, readTex);
-      gl.uniform1i(uloc(blitProg, 'u_tex'), 0);
-      gl.uniform1f(uloc(blitProg, 'u_mult'), fadeRate);
-      gl.uniform1f(uloc(blitProg, 'u_kOn'), 0); // fold once, at final display — same convention as beams
+      gl.uniform1i(uloc(particleFadeProg, 'u_tex'), 0);
+      gl.uniform1f(uloc(particleFadeProg, 'u_mult'), fadeRate);
+      // Same user-tunable Cutoff the beam trails use (Trails group).
+      gl.uniform1f(uloc(particleFadeProg, 'u_threshold'), clamp(S.trails.cutoff ?? 0.015, 0, 0.06));
+      // No kaleidoscope fold here: it is applied once, at final display —
+      // same convention as beams.
       gl.disable(gl.BLEND);
-      drawPostQuad(blitProg);
+      drawPostQuad(particleFadeProg);
       gl.enable(gl.BLEND);
 
       drawParticleVerts(writeFBO, w, h, false); // fresh particles on top of the faded history
