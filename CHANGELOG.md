@@ -2,6 +2,65 @@
 
 All notable changes to Voidulator will be documented in this file.
 
+## [1.68.0] - 2026-12-06
+
+Particles grew from a bouncing-balls toy into a small physics playground. The panel splits it into three groups now — **Particles**, **Particle forces** and **Particle spawn** — because one group had grown taller than two screens.
+
+### ✨ Recipes: six ready-made setups
+A **Recipe** picker at the top of the Particles group: Ball pit, Particle life, Silk strands, Smoke, Orbits and Fountain. Each switches to Particles and sets up the physics for you, leaving your room, colours and effects alone. The quickest way to see what everything below can do.
+
+### ✨ A click drops, it doesn't throw
+Clicking in the room, or pressing Drop, now lets the particles fall from rest at that spot instead of bursting outward. If you liked the burst, turn on **Launch** under the drop controls: it brings back a launch speed, direction and cone of its own, separate from the continuous spawn's.
+
+### ✨ Gravity points anywhere, and there's an attractor you can drag
+Gravity is no longer a fixed list (off, down, up, toward or away from the centre). It's a **Gravity** strength plus a **Gravity direction** in degrees, so it can point any way — and since it's a plain number now, the modulation matrix, a MIDI knob or the beat can swing it around live.
+
+On top of that there's an **Attractor**: a gold ring in the room that pulls (or, set negative, pushes). Drag it anywhere; **Centre** puts it back. Its **Falloff** decides how the pull changes with distance — **Even** (the same everywhere, which is exactly what the old toward-centre gravity did), **Spring** (stronger the further out) or **Orbit (1/r²)**, which is real planetary pull: throw a particle past it at the right speed and it circles. Old scenes are converted to the new settings and look the same.
+
+### ✨ Things that move by themselves
+- **Attractor motion** and **Spawn motion** — the attractor and the spawn point can orbit, wander, or trace a shape around wherever you placed them, the same Orbit / Wander / Shape motion trail drift uses. A wandering attractor drags the whole swarm around the room.
+- **Direction spin** — the continuous spawn's direction turns like a garden sprinkler.
+- **Several spawn points** — the spawn point is now a formation with the same controls as the wave field's emitters: count, Geometric, Center/Upright, Rotation, Spin. The spawn rate is the total, shared out between points. **Aim → From centre** turns each point to face outward from the room's centre (or inward at 180°), so a formation sprays symmetrically.
+
+### ✨ Wind
+Swirling, slowly changing air that carries the particles along. **Wind speed**, **Grip** (how tightly particles follow the air — high grip looks like smoke), **Swirl size** and **Change** (how fast the pattern evolves; 0 freezes it). The air never piles particles up in one spot: it only swirls.
+
+### ✨ Particles bump into each other
+Turn on **Collide** and particles push each other apart instead of passing through. Drop a few hundred under gravity and they pile up into a heap that settles and stays still, instead of every ball sinking into the same spot on the floor. **Collision bounce** sets how lively the knocks are.
+
+### ✨ Group forces ("particle life")
+Each colour group can be attracted to or repelled by every other group, set in a small grid: click a cell to step it, drag up or down for any value in between. When one colour chases another that flees it, the swarm keeps moving forever — creatures, chains and rotating clusters form on their own. **Randomise** for a surprise, **Chase** for a setup that always moves, **Clear** to start over. **Force** and **Reach** set how strong and how far. Turn on **Mix colours** so new particles take each colour in turn.
+
+### ✨ Strands: lines made of particles
+Turn on **Strands** and the continuous spawn draws out lines instead of dots: each new particle is linked to the one born before it, and the line bends under gravity, wind and the attractor like a rope or a thread of silk. **Stiffness** 0 just draws the links; higher holds the line together with springs. **Line width** sets the thickness. A line shortens from its oldest end as particles reach their lifetime or the particle limit. Combine with Spawn motion or Direction spin to draw curves.
+
+### ✨ Lifetime and fade
+**Lifetime** removes each particle after that many seconds (0 keeps them forever), and **Fade out** dims them gently over their last moments instead of popping them off.
+
+### ✨ Colour by speed or direction
+**Colour by → Speed** shades each particle from your first colour (slow) to your last (at **Top speed** and above). **Direction** gives every heading its own hue around the colour wheel.
+
+### ✨ Grab and throw
+Click in the room and drag before letting go: the particles you just dropped stay in your hand, and fly off at the speed you release them. A plain click still just drops.
+
+### ✨ On the beat
+Two new beat actions under the beat detector: **On beat: drop particles** (a drop at every spawn point on each beat) and **On beat: kick particles** (shove every particle away from the attractor, **Kick strength** sets how hard).
+
+### ✨ Particle settings respond to music, MIDI and scene fades
+Twenty-five particle settings join the modulation matrix and MIDI Learn: size, gravity and its direction, attractor strength, the motion paths, bounciness, friction, spawn rate and direction, spin, wind, collisions, group forces, strands and more. Fading between two particle scenes now blends the settings smoothly instead of snapping at the end.
+
+### 🩹 The same scene played differently at different frame rates
+Particle physics took one step per drawn frame, so a 144Hz screen and a 30fps phone ran the same scene differently. It now runs at a fixed rate whatever the screen does, and the drawing smooths between steps.
+
+### 🩹 Trails were shorter on fast screens
+Trails faded by a fixed amount *per drawn frame*, so on a 144Hz monitor they were less than half as long as on a 60Hz one — and the same went for trail hue drift, zoom, spin and drift. Everything now runs by time, so a trail Length means the same on every screen. Beam trails also moved to the higher-precision buffers particle trails already used, so long trails fade out cleanly.
+
+### 🩹 Scenes without ring settings kept the previous scene's rings
+Loading an older scene that didn't save ring settings left whatever rings were live from before. It now loads the ring defaults.
+
+### ⚡ Faster
+- Particles resting on or sliding along the wall of a curved room (blob, ellipse, parabolic) were each checking all ~720 wall segments every step. A heap of 300 resting balls cost about 25ms a frame; now about half a millisecond.
+- Beam **Shapes** spend about a fifth of the time they did per frame.
 ## [1.67.0] - 2026-08-26
 
 ### ✨ Particles: control how alike a dropped batch starts out
