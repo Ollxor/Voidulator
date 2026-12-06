@@ -10549,9 +10549,22 @@ void main() {
   // Vertex layout (8 floats): x, y, t, r, g, b, alpha, edge
   // edge = cross-beam coordinate: 0 at the core, ±1 at the sides (drives the
   // edge gradient in the fragment shader; shapes use 0 center → 1 rim)
+  // Every shape drawn in a frame shares the same side count and spin angle,
+  // so the n+1 rim directions are computed once and reused (they were 2n
+  // cos/sin calls per shape; a busy Beam Shapes scene draws thousands). The
+  // values are computed exactly as before, so the geometry is unchanged.
+  let shapeTrigN = -1, shapeTrigRot = NaN, shapeCos = new Float64Array(17), shapeSin = new Float64Array(17);
   function pushShape(cx, cy, radius, sides, rotation, t, rgb, alpha) {
     // For circles, use 16 sides (good balance of smoothness vs performance)
     const n = (sides === 0) ? 16 : sides;
+    if (n !== shapeTrigN || rotation !== shapeTrigRot) {
+      if (shapeCos.length < n + 1) { shapeCos = new Float64Array(n + 1); shapeSin = new Float64Array(n + 1); }
+      for (let k = 0; k <= n; k++) {
+        const a = rotation + (k / n) * Math.PI * 2;
+        shapeCos[k] = Math.cos(a); shapeSin[k] = Math.sin(a);
+      }
+      shapeTrigN = n; shapeTrigRot = rotation;
+    }
     const floatsNeeded = n * 3 * 8; // n triangles × 3 verts × 8 floats
     vertReserve(floatsNeeded);
     const buf = vertBuf;
@@ -10560,13 +10573,10 @@ void main() {
 
     // Draw main shape
     for (let k = 0; k < n; k++) {
-      const a0 = rotation + (k / n) * Math.PI * 2;
-      const a1 = rotation + ((k + 1) / n) * Math.PI * 2;
-
-      const x0 = cx + Math.cos(a0) * radius;
-      const y0 = cy + Math.sin(a0) * radius;
-      const x1 = cx + Math.cos(a1) * radius;
-      const y1 = cy + Math.sin(a1) * radius;
+      const x0 = cx + shapeCos[k] * radius;
+      const y0 = cy + shapeSin[k] * radius;
+      const x1 = cx + shapeCos[k + 1] * radius;
+      const y1 = cy + shapeSin[k + 1] * radius;
 
       // Triangle from center to edge
       buf[i]=cx;   buf[i+1]=cy;   buf[i+2]=t; buf[i+3]=r0; buf[i+4]=r1; buf[i+5]=r2; buf[i+6]=alpha; buf[i+7]=0; i+=8;
@@ -10638,6 +10648,10 @@ void main() {
           // Circle room: check distance from center
           const distSq = (cx - S.circle.cx) ** 2 + (cy - S.circle.cy) ** 2;
           inside = distSq <= (S.circle.R - radius) ** 2;
+        } else if (S.vertices.length > WALL_GRID_MIN_SEGS) {
+          // Many-segment room (blob, ellipse, bent walls): the wall grid's
+          // row-only crossing count instead of a scan of every segment
+          inside = wallGridInside(cx, cy);
         } else if (S.vertices.length > 2) {
           // Polygon room: point-in-polygon test (winding number)
           let windingNumber = 0;
