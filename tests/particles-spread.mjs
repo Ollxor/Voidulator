@@ -1431,6 +1431,32 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     r.bad.strandStiff === 1 && r.bad.strandWidth === 24 && r.mod, JSON.stringify([r.trip, r.old, r.bad]));
 }
 
+// ---- 25. Recipes ----
+{
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, out = { each: {} };
+    const es = document.getElementById('emissionSel');
+    es.value = 'field'; es.dispatchEvent(new Event('change', { bubbles: true }));
+    const roomBefore = S.polygonType, bloomBefore = S.bloom.strength;
+    for (const nm of Object.keys(V.PARTICLE_RECIPES)) {
+      const sel = document.getElementById('particlesRecipe');
+      sel.value = nm; sel.dispatchEvent(new Event('change', { bubbles: true }));
+      for (let i = 0; i < 120; i++) V.advanceParticles(1 / 60);
+      V.step();
+      const rec = V.PARTICLE_RECIPES[nm];
+      out.each[nm] = { on: S.particles.enabled, field: S.field.enabled, beams: S.showBeams, mode: es.value, sel: sel.value,
+        n: V.liveParticles.length, applied: Object.keys(rec).every(k => JSON.stringify(S.particles[k]) === JSON.stringify(rec[k])),
+        pal: S.particles.palette.length === S.particles.groups };
+    }
+    out.kept = S.polygonType === roomBefore && S.bloom.strength === bloomBefore;
+    S.particles.spawnRate = 0; V.clearLiveParticles();
+    return out;
+  });
+  ok('every recipe switches to Particles, applies its settings, spawns, and leaves room and effects alone',
+    r.kept && Object.values(r.each).every(e => e.on && !e.field && !e.beams && e.mode === 'particles' && e.sel === '' && e.n > 0 && e.applied && e.pal),
+    JSON.stringify(r));
+}
+
 // Grab and throw with the real mouse
 {
   await page.evaluate(() => {
@@ -1450,10 +1476,11 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
   await page.mouse.move(pos.x, pos.y + 60);
   await page.mouse.down();
   for (let i = 1; i <= 12; i++) {
-    await page.mouse.move(pos.x + i * 12, pos.y + 60);
     await page.evaluate(() => Voidulator.advanceParticles(1 / 60));
+    await page.mouse.move(pos.x + i * 12, pos.y + 60);  // release follows a move directly
   }
-  const mid = await page.evaluate(() => ({ held: Voidulator.liveParticles.filter(p => p.held).length }));
+  const mid = await page.evaluate(() => { Voidulator.advanceParticles(1 / 60); return { held: Voidulator.liveParticles.filter(p => p.held).length }; });
+  await page.mouse.move(pos.x + 13 * 12, pos.y + 60);
   await page.mouse.up();
   const thrown = await page.evaluate(() => Voidulator.liveParticles.map(p => [p.vx, p.vy, p.held]));
   ok('a plain click drops at rest; dragging carries the batch and letting go throws it rightward',

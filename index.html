@@ -3016,6 +3016,19 @@
       <div class="group-title" data-i18n="particlesTitle">Particles</div>
       <div class="group-content">
         <div class="subgrid">
+          <label data-i18n="particlesRecipe">Recipe</label>
+          <select id="particlesRecipe">
+            <option value="" data-i18n="particlesRecipeChoose">Choose…</option>
+            <option value="ballpit" data-i18n="recipeBallPit">Ball pit</option>
+            <option value="life" data-i18n="recipeLife">Particle life</option>
+            <option value="strands" data-i18n="recipeStrands">Silk strands</option>
+            <option value="smoke" data-i18n="recipeSmoke">Smoke</option>
+            <option value="orbits" data-i18n="recipeOrbits">Orbits</option>
+            <option value="fountain" data-i18n="recipeFountain">Fountain</option>
+          </select>
+        </div>
+        <div class="hint" data-i18n="hintParticlesRecipe">A recipe sets up the particle controls below for one kind of motion and starts it from an empty room. Change anything from there; your room, colours elsewhere and effects stay as they are.</div>
+        <div class="subgrid">
           <label data-i18n="enable">Enable</label>
           <button class="btn" id="particlesToggle">Off</button>
           <label data-i18n="shape">Shape</label>
@@ -15638,6 +15651,15 @@ void main() {
       particlesStrandStiff: "Stiffness",
       particlesStrandWidth: "Line width",
       hintParticlesStrands: "Strands join each particle from the continuous spawn to the one before it, so every spawn point draws out a line that gravity, the attractor, wind and the walls bend. Stiffness 0 just draws the line; higher holds it together like a rope. A line shortens from its end as particles die, so use Lifetime or Max particles to set its length.",
+      particlesRecipe: "Recipe",
+      particlesRecipeChoose: "Choose…",
+      recipeBallPit: "Ball pit",
+      recipeLife: "Particle life",
+      recipeStrands: "Silk strands",
+      recipeSmoke: "Smoke",
+      recipeOrbits: "Orbits",
+      recipeFountain: "Fountain",
+      hintParticlesRecipe: "A recipe sets up the particle controls below for one kind of motion and starts it from an empty room. Change anything from there; your room, colours elsewhere and effects stay as they are.",
       particlesCollide: "Collide",
       particlesCollideBounce: "Collision bounce",
       particlesLife: "Group forces",
@@ -16019,6 +16041,15 @@ void main() {
       particlesStrandStiff: "Rigidez",
       particlesStrandWidth: "Grosor de línea",
       hintParticlesStrands: "Las hebras unen cada partícula de la generación continua con la anterior, así que cada punto de origen va trazando una línea que la gravedad, el atractor, el viento y las paredes doblan. Con rigidez 0 solo se dibuja la línea; más alta la mantiene unida como una cuerda. La línea se acorta por el extremo a medida que mueren partículas: usa Vida o Máx. partículas para fijar su longitud.",
+      particlesRecipe: "Receta",
+      particlesRecipeChoose: "Elegir…",
+      recipeBallPit: "Piscina de bolas",
+      recipeLife: "Vida de partículas",
+      recipeStrands: "Hebras de seda",
+      recipeSmoke: "Humo",
+      recipeOrbits: "Órbitas",
+      recipeFountain: "Fuente",
+      hintParticlesRecipe: "Una receta ajusta los controles de partículas de abajo para un tipo de movimiento y lo empieza con la sala vacía. Cambia lo que quieras a partir de ahí; la sala, los demás colores y los efectos no cambian.",
       particlesCollide: "Colisiones",
       particlesCollideBounce: "Rebote entre partículas",
       particlesLife: "Fuerzas de grupo",
@@ -16400,6 +16431,15 @@ void main() {
       particlesStrandStiff: "Rigidez",
       particlesStrandWidth: "Espessura da linha",
       hintParticlesStrands: "Os fios ligam cada partícula da geração contínua à anterior, por isso cada ponto de origem vai traçando uma linha que a gravidade, o atrator, o vento e as paredes dobram. Com rigidez 0 a linha é só desenhada; mais alta mantém-na unida como uma corda. A linha encurta pela ponta à medida que as partículas morrem: use Vida ou Máx. de partículas para definir o seu comprimento.",
+      particlesRecipe: "Receita",
+      particlesRecipeChoose: "Escolher…",
+      recipeBallPit: "Piscina de bolas",
+      recipeLife: "Vida de partículas",
+      recipeStrands: "Fios de seda",
+      recipeSmoke: "Fumo",
+      recipeOrbits: "Órbitas",
+      recipeFountain: "Fonte",
+      hintParticlesRecipe: "Uma receita ajusta os controlos de partículas abaixo para um tipo de movimento e começa-o com a sala vazia. Altere o que quiser a partir daí; a sala, as outras cores e os efeitos ficam como estão.",
       particlesCollide: "Colisões",
       particlesCollideBounce: "Ressalto entre partículas",
       particlesLife: "Forças de grupo",
@@ -16781,6 +16821,15 @@ void main() {
       particlesStrandStiff: "Raideur",
       particlesStrandWidth: "Épaisseur du trait",
       hintParticlesStrands: "Les filaments relient chaque particule de la génération continue à la précédente : chaque point d'émission tire ainsi une ligne que la gravité, l'attracteur, le vent et les murs courbent. Une raideur de 0 ne fait que dessiner la ligne ; plus haute, elle la tient comme une corde. La ligne raccourcit par son bout à mesure que les particules meurent : réglez sa longueur avec Durée de vie ou Particules max.",
+      particlesRecipe: "Recette",
+      particlesRecipeChoose: "Choisir…",
+      recipeBallPit: "Piscine à balles",
+      recipeLife: "Vie de particules",
+      recipeStrands: "Fils de soie",
+      recipeSmoke: "Fumée",
+      recipeOrbits: "Orbites",
+      recipeFountain: "Fontaine",
+      hintParticlesRecipe: "Une recette règle les commandes de particules ci-dessous pour un type de mouvement et le lance dans une salle vide. Modifiez ce que vous voulez ensuite ; la salle, les autres couleurs et les effets ne changent pas.",
       particlesCollide: "Collisions",
       particlesCollideBounce: "Rebond entre particules",
       particlesLife: "Forces de groupe",
@@ -17227,6 +17276,45 @@ void main() {
      syncModeChips, plus refreshSliderFills -> setSliderReadout ->
      syncGroupToggles) already does every bit of repaint this needs — the
      exact same pipeline a normal scene load already goes through. */
+  // Built-in starting points for Particles (the Recipe select). Each is an
+  // overlay on the factory particle settings, applied through the same
+  // scoped path as a per-effect preset, so only S.particles changes.
+  const PARTICLE_RECIPES = {
+    ballpit: { collide: true, collideBounce: 0.4, size: 7, gravityStrength: 600, bounciness: 0.5, friction: 0.2,
+      spawnRate: 25, spawnAngle: 270, spawnCone: 40, spawnSpeed: [150, 250], maxCount: 350, groups: 4, groupCycle: true,
+      emittersNorm: [{ nx: 0.5, ny: 0.3 }] },
+    life: { lifeOn: true, lifeStrength: 350, lifeRadius: 70, gravityStrength: 0, friction: 2, size: 2.5, groups: 5,
+      groupCycle: true, spawnRate: 80, maxCount: 800, spawnSpeed: [40, 120], spawnCone: 360, bounciness: 0.6,
+      emittersNorm: [{ nx: 0.5, ny: 0.5 }] },
+    strands: { strands: true, strandStiff: 0.15, strandWidth: 2, size: 1, gravityStrength: 0, windOn: true,
+      windSpeed: 150, windGrip: 1, windScale: 0.5, windEvolve: 0.25, friction: 0.1, spawnRate: 45, spawnSpeed: [140, 140],
+      spawnCone: 0, spawnSpread: 0, spawnSpin: 40, lifetime: 7, fade: 2.5, maxCount: 900, colorMode: 'speed', colorSpeed: 260,
+      groups: 4, geometric: true, emittersNorm: [{ nx: 0.5, ny: 0.3 }, { nx: 0.27, ny: 0.68 }, { nx: 0.73, ny: 0.68 }] },
+    smoke: { windOn: true, windSpeed: 160, windGrip: 3, windScale: 0.4, windEvolve: 0.3, gravityStrength: 40,
+      gravityAngle: 270, friction: 0.1, size: 1.8, spawnRate: 150, spawnSpeed: [10, 40], spawnCone: 360, spawnSpread: 6,
+      lifetime: 7, fade: 3, maxCount: 1200, colorMode: 'direction', emittersNorm: [{ nx: 0.5, ny: 0.8 }] },
+    orbits: { gravityStrength: 0, attractStrength: 900, attractFalloff: 'inverse', friction: 0, bounciness: 1,
+      spawnRate: 40, spawnSpeed: [180, 320], spawnCone: 20, spawnAngle: 0, size: 2, maxCount: 900,
+      colorMode: 'direction', lifetime: 20, fade: 4, emittersNorm: [{ nx: 0.5, ny: 0.22 }] },
+    fountain: { gravityStrength: 500, spawnAngle: 270, spawnCone: 25, spawnSpeed: [400, 550], spawnRate: 90,
+      lifetime: 4, fade: 1.5, size: 2.5, bounciness: 0.4, maxCount: 600, colorMode: 'speed', colorSpeed: 550,
+      groups: 4, emittersNorm: [{ nx: 0.5, ny: 0.85 }] },
+  };
+  function applyParticleRecipe(name) {
+    const r = PARTICLE_RECIPES[name];
+    if (!r) return false;
+    const base = JSON.parse(JSON.stringify(FACTORY.particles));
+    const particles = { ...base, ...JSON.parse(JSON.stringify(r)), enabled: true, attractNorm: null };
+    particles.palette = generatePalette(particles.scheme, particles.groups);
+    // Switch modes the normal way first (that is what turns the other
+    // exclusive modes off), then overlay the recipe.
+    const es = _el('emissionSel');
+    if (es && es.value !== 'particles') { es.value = 'particles'; es.dispatchEvent(new Event('change', { bubbles: true })); }
+    clearLiveParticles();
+    applyGroupPresetData('particlesTitle', { particles, showBeams: false });
+    return true;
+  }
+
   function applyGroupPresetData(groupKey, data) {
     if (!GROUP_PRESET_FIELDS[groupKey] || !data) return;
     applySceneInstant({ ...captureScene(), ...data });
@@ -17266,6 +17354,12 @@ void main() {
      synced through the shared Supabase gallery (like the Scenes tab) — a
      per-effect preset is closer in spirit to a personal working set than to
      something 2-3 people would browse and share. */
+  _on(_el('particlesRecipe'), 'change', (e) => {
+    const sel = e.target;
+    applyParticleRecipe(sel.value);
+    sel.value = '';
+  });
+
   function initGroupPresets() {
     for (const key in GROUP_PRESET_FIELDS) {
       const g = document.querySelector(`.group[data-group-key="${key}"]`);
@@ -18180,7 +18274,7 @@ void main() {
                  spinDeg: particleSpinDeg };
       },
       set collideIters(v) { COLLIDE_ITERS = v; },
-      dropAtSpawnPoints, kickParticles, movePointerHold, releaseParticleHold,
+      dropAtSpawnPoints, kickParticles, applyParticleRecipe, PARTICLE_RECIPES, movePointerHold, releaseParticleHold,
       get particleHold() { return particleHold; },
       stepMover, syncParticlesUI, windFlow, windPsiGrad, collideParticles, wallGridHit, wallGridInside, wallGridUsable, applyLifeForces, defaultLifeMatrix, rebuildLifeMatrix,
       get particleWindT() { return particleWindT; }, set particleWindT(v) { particleWindT = v; },
