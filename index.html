@@ -3064,6 +3064,50 @@
         <div class="hint" data-i18n="hintParticlesLifetime">Lifetime is how many seconds each particle lives; 0 keeps them forever. Fade out is how long they take to dim away at the end of it.</div>
 
         <div class="subgrid" style="margin-top:8px;">
+          <label class="clickable" data-reset="particlesGroups" data-i18n="particlesGroups">Colour groups</label>
+          <div class="ctrl-row">
+            <input id="particlesGroups" type="range" min="1" max="8" step="1" value="3">
+            <input id="particlesGroupsNum" type="number" min="1" max="8" step="1" value="3">
+          </div>
+          <label data-i18n="scheme">Scheme</label>
+          <select id="particlesScheme">
+            <option value="rainbow" data-i18n="schemeRainbow">Rainbow</option>
+            <option value="analogous" data-i18n="schemeAnalogous">Analogous</option>
+            <option value="warm" data-i18n="schemeWarm">Warm</option>
+            <option value="cool" data-i18n="schemeCool">Cool</option>
+            <option value="monochrome" data-i18n="schemeMonochrome">Monochrome</option>
+            <option value="earth" data-i18n="schemeEarth">Earth</option>
+            <option value="grayscale" data-i18n="schemeGrayscale">Greyscale</option>
+            <option value="noir" data-i18n="schemeNoir">Noir</option>
+            <option value="pantone-soft" data-i18n="schemePantone">Pantone</option>
+            <option value="random" data-i18n="schemeRandom">Random</option>
+          </select>
+        </div>
+        <div id="particlesGroupSwatches" class="particle-group-swatches"></div>
+        <div class="subgrid">
+          <label data-i18n="particlesGroupCycle">Mix colours</label>
+          <button class="btn" id="particlesGroupCycleToggle">Off</button>
+          <label data-i18n="particlesColorBy">Colour by</label>
+          <select id="particlesColorMode">
+            <option value="group" data-i18n="particlesColorGroup">Group</option>
+            <option value="speed" data-i18n="particlesColorSpeed">Speed</option>
+            <option value="direction" data-i18n="particlesColorDirection">Direction</option>
+          </select>
+          <label class="clickable" id="lblParticlesColorSpeed" data-reset="particlesColorSpeed" data-i18n="particlesColorSpeedMax">Top speed</label>
+          <div class="ctrl-row" id="particlesColorSpeedRow">
+            <input id="particlesColorSpeed" type="range" min="20" max="2000" step="10" value="400">
+            <input id="particlesColorSpeedNum" type="number" min="20" max="2000" step="10" value="400">
+          </div>
+        </div>
+        <div class="hint" data-i18n="hintParticlesColorBy">Colour by Speed runs slow particles through the scheme's colours to fast ones, reaching the last colour at Top speed. Direction colours each particle by the way it is heading, round the colour wheel.</div>
+        <div class="hint" data-i18n="hintParticlesGroups">Pick a colour, then Drop or turn on continuous spawn — new particles use whichever group is selected here, so you can build up a pattern one colour at a time. Mix colours gives new particles every group in turn instead.</div>
+      </div>
+    </div>
+
+    <div class="group collapsible advanced-only" id="particlesForcesGroup" data-emit="particle">
+      <div class="group-title" data-i18n="particlesForcesTitle">Particle forces</div>
+      <div class="group-content">
+        <div class="subgrid">
           <label class="clickable" data-reset="particlesGravityStrength" data-i18n="particlesGravity">Gravity</label>
           <div class="ctrl-row">
             <input id="particlesGravityStrength" type="range" min="0" max="2000" step="10" value="500">
@@ -3185,8 +3229,13 @@
           </div>
         </div>
         <div class="hint" data-i18n="hintParticlesLife">Group forces let the colour groups attract or repel each other, so the swarm forms cells, chains and creatures that chase each other. In the grid each row is a group and each column what it feels toward another group: green pulls, red pushes. Click a cell to step through values or drag it up and down. Rows and columns needn't match: if red chases blue while blue flees red, they keep moving. Works best with several colour groups and some friction.</div>
+      </div>
+    </div>
 
-        <div class="subgrid" style="margin-top:8px;">
+    <div class="group collapsible advanced-only" id="particlesSpawnGroup" data-emit="particle">
+      <div class="group-title" data-i18n="particlesSpawnTitle">Particle spawn</div>
+      <div class="group-content">
+        <div class="subgrid">
           <label class="clickable" data-reset="particlesSpawnRate" data-i18n="particlesSpawnRate">Continuous spawn</label>
           <div class="ctrl-row">
             <input id="particlesSpawnRate" type="range" min="0" max="200" step="1" value="0">
@@ -3320,45 +3369,6 @@
         </div>
         <div class="hint" data-i18n="hintParticlesSpawn">Drag the spawn marker in the room to move it. Click anywhere else in the room to drop particles there: they start at rest and fall, unless Launch is on. Keep the button down and drag to carry them; let go mid-swing to throw them.</div>
         <div class="hint" data-i18n="hintParticlesSpread">Start spread, Direction spread and the Spawn speed range are the only things that make two particles differ — at exactly zero on all three they are identical and stay one dot forever. Just above zero, a drop looks like a single particle that only reveals itself as a crowd once the room's own geometry has pulled the copies apart. Bent walls do that fastest, then an ellipse or blob; a plain circle or regular polygon barely separates them at all, so widen the cone there.</div>
-
-        <div class="subgrid" style="margin-top:8px;">
-          <label class="clickable" data-reset="particlesGroups" data-i18n="particlesGroups">Colour groups</label>
-          <div class="ctrl-row">
-            <input id="particlesGroups" type="range" min="1" max="8" step="1" value="3">
-            <input id="particlesGroupsNum" type="number" min="1" max="8" step="1" value="3">
-          </div>
-          <label data-i18n="scheme">Scheme</label>
-          <select id="particlesScheme">
-            <option value="rainbow" data-i18n="schemeRainbow">Rainbow</option>
-            <option value="analogous" data-i18n="schemeAnalogous">Analogous</option>
-            <option value="warm" data-i18n="schemeWarm">Warm</option>
-            <option value="cool" data-i18n="schemeCool">Cool</option>
-            <option value="monochrome" data-i18n="schemeMonochrome">Monochrome</option>
-            <option value="earth" data-i18n="schemeEarth">Earth</option>
-            <option value="grayscale" data-i18n="schemeGrayscale">Greyscale</option>
-            <option value="noir" data-i18n="schemeNoir">Noir</option>
-            <option value="pantone-soft" data-i18n="schemePantone">Pantone</option>
-            <option value="random" data-i18n="schemeRandom">Random</option>
-          </select>
-        </div>
-        <div id="particlesGroupSwatches" class="particle-group-swatches"></div>
-        <div class="subgrid">
-          <label data-i18n="particlesGroupCycle">Mix colours</label>
-          <button class="btn" id="particlesGroupCycleToggle">Off</button>
-          <label data-i18n="particlesColorBy">Colour by</label>
-          <select id="particlesColorMode">
-            <option value="group" data-i18n="particlesColorGroup">Group</option>
-            <option value="speed" data-i18n="particlesColorSpeed">Speed</option>
-            <option value="direction" data-i18n="particlesColorDirection">Direction</option>
-          </select>
-          <label class="clickable" id="lblParticlesColorSpeed" data-reset="particlesColorSpeed" data-i18n="particlesColorSpeedMax">Top speed</label>
-          <div class="ctrl-row" id="particlesColorSpeedRow">
-            <input id="particlesColorSpeed" type="range" min="20" max="2000" step="10" value="400">
-            <input id="particlesColorSpeedNum" type="number" min="20" max="2000" step="10" value="400">
-          </div>
-        </div>
-        <div class="hint" data-i18n="hintParticlesColorBy">Colour by Speed runs slow particles through the scheme's colours to fast ones, reaching the last colour at Top speed. Direction colours each particle by the way it is heading, round the colour wheel.</div>
-        <div class="hint" data-i18n="hintParticlesGroups">Pick a colour, then Drop or turn on continuous spawn — new particles use whichever group is selected here, so you can build up a pattern one colour at a time. Mix colours gives new particles every group in turn instead.</div>
       </div>
     </div>
 
@@ -15610,6 +15620,8 @@ void main() {
       optParticles: 'Particles',
       modeParticles: 'Particles',
       particlesTitle: 'Particles',
+      particlesForcesTitle: "Particle forces",
+      particlesSpawnTitle: "Particle spawn",
       shapePoint: "Point",
       shapeCircle: 'Circle',
       shapeTriangle: 'Triangle',
@@ -16000,6 +16012,8 @@ void main() {
       optParticles: 'Partículas',
       modeParticles: 'Partículas',
       particlesTitle: 'Partículas',
+      particlesForcesTitle: "Fuerzas de partículas",
+      particlesSpawnTitle: "Generación de partículas",
       shapePoint: "Punto",
       shapeCircle: 'Círculo',
       shapeTriangle: 'Triángulo',
@@ -16390,6 +16404,8 @@ void main() {
       optParticles: 'Partículas',
       modeParticles: 'Partículas',
       particlesTitle: 'Partículas',
+      particlesForcesTitle: "Forças das partículas",
+      particlesSpawnTitle: "Geração de partículas",
       shapePoint: "Ponto",
       shapeCircle: 'Círculo',
       shapeTriangle: 'Triângulo',
@@ -16780,6 +16796,8 @@ void main() {
       optParticles: 'Particules',
       modeParticles: 'Particules',
       particlesTitle: 'Particules',
+      particlesForcesTitle: "Forces des particules",
+      particlesSpawnTitle: "Émission de particules",
       shapePoint: "Point",
       shapeCircle: 'Cercle',
       shapeTriangle: 'Triangle',
@@ -17290,6 +17308,20 @@ void main() {
      syncModeChips, plus refreshSliderFills -> setSliderReadout ->
      syncGroupToggles) already does every bit of repaint this needs — the
      exact same pipeline a normal scene load already goes through. */
+  // Which S.particles keys each split-off particle group owns (its ↺ reset)
+  const PARTICLE_FORCE_KEYS = ['gravityStrength', 'gravityAngle', 'attractStrength', 'attractFalloff', 'attractNorm',
+    'attractMove', 'attractMoveRate', 'attractMoveSize', 'attractMoveSides', 'bounciness', 'friction',
+    'windOn', 'windSpeed', 'windGrip', 'windScale', 'windEvolve', 'collide', 'collideBounce',
+    'lifeOn', 'lifeStrength', 'lifeRadius', 'lifeMatrix'];
+  const PARTICLE_SPAWN_KEYS = ['spawnRate', 'spawnSpeed', 'spawnAngle', 'spawnCone', 'spawnSpread', 'spawnSpin',
+    'emitMove', 'emitMoveRate', 'emitMoveSize', 'emitMoveSides', 'strands', 'strandStiff', 'strandWidth',
+    'geometric', 'rot', 'spin', 'spawnAim', 'emittersNorm', 'burstCount', 'dropLaunch', 'dropSpeed', 'dropAngle', 'dropCone'];
+  function resetParticleKeys(keys) {
+    const f = F().particles;
+    for (const k of keys) S.particles[k] = f[k];
+    syncParticlesUI();
+  }
+
   // Built-in starting points for Particles (the Recipe select). Each is an
   // overlay on the factory particle settings, applied through the same
   // scoped path as a per-effect preset, so only S.particles changes.
@@ -17480,6 +17512,9 @@ void main() {
     ringsTitle: () => { S.rings = F().rings; syncRingsUI(); },
     fieldTitle: () => { const en = S.field.enabled; S.field = F().field; S.field.enabled = en; syncFieldUI(); },
     particlesTitle: () => { const en = S.particles.enabled; S.particles = F().particles; S.particles.enabled = en; syncParticlesUI(); },
+    // The two split-off particle groups reset only their own settings
+    particlesForcesTitle: () => { resetParticleKeys(PARTICLE_FORCE_KEYS); },
+    particlesSpawnTitle: () => { resetParticleKeys(PARTICLE_SPAWN_KEYS); },
     trails: () => { S.trails = F().trails; },
     glow: () => { S.bloom = F().bloom; },
     kaleido: () => { S.kaleido = F().kaleido; },
@@ -17762,7 +17797,7 @@ void main() {
     bar.querySelectorAll('button').forEach(x => x.classList.toggle('active', !!on[x.dataset.mode]));
   }
   const TAB_OF_GROUP = {
-    colors: 'source', perBeamRotation: 'source', beamMaterial: 'source', beamGlow: 'source', segments: 'source', shapeTitle: 'source', ringsTitle: 'source', fieldTitle: 'source', generativeTitle: 'source', particlesTitle: 'source',
+    colors: 'source', perBeamRotation: 'source', beamMaterial: 'source', beamGlow: 'source', segments: 'source', shapeTitle: 'source', ringsTitle: 'source', fieldTitle: 'source', generativeTitle: 'source', particlesTitle: 'source', particlesForcesTitle: 'source', particlesSpawnTitle: 'source',
     trails: 'fx', glow: 'fx', kaleido: 'fx', phosphorWalls: 'fx',
     roomTitle: 'room', bonus: 'room',
     audio: 'live', modMatrix: 'live', beatDetection: 'live', midiTitle: 'live', recordVideo: 'live',
