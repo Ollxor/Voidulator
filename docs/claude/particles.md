@@ -115,6 +115,43 @@ Roadmap item 6, first feature. `windOn` (toggle, off by default, the sub-row hid
 - Cost: ~1.2 ms/frame of physics for 2000 particles (0.44 → 1.59 ms, `advanceParticles` timed alone).
 - 4 `MOD_PARAMS` (`ptWindSpeed/Grip/Scale/Evolve`), `SCENE_FIELDS` rows (`windOn` mid, the rest lerp, clamped), `PARTICLE_PAIRS`, resets, 8 `REACHABILITY_EXEMPT` entries in ui-gates. Labels checked with the row shown: 0 px clipped in all four languages.
 
+### Wall grid: near-wall casts only test nearby segments (2026-12-06)
+
+**Pre-existing perf bug, found while building collisions:** a particle resting on or sliding along a wall fails the inradius early-out, and gravity turns its velocity a little every step, so the hit cache (`p.hd`) misses too: one full `particleWallHit` per particle per step. In the blob room that is 720 segments plus `findNearestEdge` over 720. A resting pile of 300 cost ~25 ms of physics a frame; §11's 2000-particle blob benchmark had crept up to 15.4 ms against a 16 ms guard.
+
+- `ensureWallGrid()` bins `S.vertices` segments into a uniform grid (CSR arrays, keyed on the `S.vertices` reference like the inradius cache). `wallGridHit(ox, oy, dx, dy, maxT)` tests only the cells the short reach `moveDist + radius + 2·eps` covers, and takes the normal from the segment it hit (no nearest-edge search). `wallGridInside(x, y)` counts crossings using only the cells of the point's row.
+- Used in `advanceParticle` when `wallGridUsable()`: polygon rooms with more than 24 segments and no `wallArcs` (blob, ellipse, parabolic). A clear near-cast **plus** `wallGridInside` means a free move; a clear near-cast while outside falls through to the old `constrainToRoom` recovery, so the escape backstop still exists.
+- Verified exact: ~44k random casts across blob/ellipse/parabolic gave 0 differences in hit/no-hit, `t` (1e-7) or normal, and 0 inside/outside mismatches. §23 keeps a 4000-cast version. Result: 25 → 0.55 ms for the pile, 15.4 → 3.6 ms for §11.
+
+### Collisions between particles (2026-12-06)
+
+`collide` (toggle, off) + `collideBounce` (restitution, 0.5). Equal-mass discs of the drawn radius. Runs after the step's advance, in `collideParticles()`.
+
+- **Neighbour search:** `buildNeighbourGrid(cell)` counting-sorts the pool by cell into struct-of-arrays typed arrays (`nbX/nbY/nbVX/nbVY/nbG`, `nbStart`, `nbOrder`) and loops each cell against itself and its 4 "forward" neighbours, so each pair is seen once. Shared with the group forces. The closure-per-pair first version made the group forces 85 ms at 3000 particles; SoA made it 22 ms.
+- **Four relaxation passes** (`COLLIDE_ITERS`), each: pairs (push apart half each, impulse on the approaching normal velocity), then **walls as constraints in the same pass** (`containParticle`, for particles beyond the inradius bound). Measured, 300-ball pile, max overlap: 15 px with 1 pass, ~1 px with 4. Running the wall containment once *after* the passes re-created 12 px overlaps (the wall gets the last word and pushes balls back into each other).
+- **`containParticle()`** pushes a disc off any wall it overlaps (or back in from outside) along the nearest-point normal and removes the outward velocity. Before it, a ball pushed through the wall by the crowd went to `constrainToRoom()` with its velocity untouched and gravity kept adding to it: **2200 px/s** on a ball sitting still at the bottom of a circle.
+- **Blocked-velocity removal:** after the passes, each particle that was pushed loses the velocity component pointing back against its total push (never gains speed). Without it, resting piles kept ~50 px/s each, because pairs only exchange *relative* speed and a whole column falls together. With it, rms speed in a settled pile is ~1 px/s.
+- **`COLLIDE_REST_SPEED` = 20 px/s:** slower contacts are inelastic, including walls while Collide is on (the usual rigid-body restitution threshold).
+- Particles at **exactly** the same point are skipped (no normal), so zero spread still gives one dot (§23). Collide off is the old path bit-for-bit.
+- Also `advanceParticle`'s `contactT < 0` branch now steps a disc straight out of a wall it already overlaps (along the normal, by the overlap) instead of reflecting out over several frames.
+- Cost: ~1 ms for a 300 pile, ~8 ms/frame for 3000 small particles.
+
+### Group forces ("particle life") (2026-12-06)
+
+`lifeOn`, `lifeStrength` (px/s² at the profile's peak, 300), `lifeRadius` (reach, 80 px), `lifeMatrix` (64 numbers, row-major 8×8, `[8·a + b]` = how group a feels group b, −1…1). Applied as a velocity change before the advance (`applyLifeForces`). Profile over r = d/reach: inside `LIFE_CORE` = 0.3 everyone repels (`r/0.3 − 1`), then a tent peaking halfway at the matrix value, 0 at the reach. The matrix is deliberately not symmetric: a chases b while b flees a is what makes things move. Default matrix (`defaultLifeMatrix()`, the "Chase" button): self 0.5, next group 0.6, previous −0.4.
+
+- UI: `rebuildLifeMatrix()` draws an n×n grid of `.life-cell` buttons with group-colour dots on both axes. Click steps −1, −0.5, 0, 0.5, 1; vertical drag sets any value (dispatches a bubbling `change` at the end for autosave/undo). Randomise / Chase / Clear. Rebuilt when groups or scheme change.
+- `lifeMatrix` is a `'vec'` SCENE_FIELDS row (element-wise blend); `sanitizeScene` forces 64 finite values in −1…1.
+- **`groupCycle` ("Mix colours")**: new particles take the groups in turn (`particleGroupNext`, runtime only) instead of `activeGroup`. Needed for group forces to do anything with continuous spawn. Deterministic, so not a new source of per-particle randomness for physics (colour differs only).
+- Cost: 1.2 ms/frame at 600, ~22 ms at 3000 (dense clusters with reach 80 means ~100+ neighbours each).
+
+### Colour by speed / direction, beat actions, grab-and-throw (2026-12-06)
+
+- `colorMode`: `group` | `speed` (64-step ramp through the group colours in order, slow = first, `colorSpeed` = last; with one group, a dim → full ramp) | `direction` (360-entry hue wheel at the first group's s/l). LUTs keyed like `ensureParticleColorLUT`.
+- Beat (`S.beat.ptDrop`, `ptKick`, `ptKickStrength`): drop = the Drop button (`dropAtSpawnPoints()`), kick = `kickParticles(speed)`, radial away from the attractor. They live with the rig config (`saveModConfig`/`loadModConfig`, preset `beat` block, FACTORY), read through `readBeatParticleActions()`.
+- Grab and throw (`particleHold`): a click in the room drops as before; if the pointer moves more than 6 px before release, the batch becomes held (`p.held`, offsets `hox/hoy`): `holdParticle()` replaces `advanceParticle()` for it each step, velocity = pointer velocity smoothed over ~40 ms. Release throws with that velocity (decayed by how long the pointer was still, capped at 3000 px/s). A plain click is unchanged. Tests must hide **both** `#welcomeModal` and `#splashOverlay` before real mouse input.
+- Tested in `particles-spread.mjs` §23 + the throw block (83/83).
+
 ### Spawn similarity: exactly three sources of difference (v1.67)
 
 The design constraint the user set, verbatim: *"i want them to be extremely similar. so when i drop it looks like one particle. and then after a while it shows that they are several. by math/physics as emergent phenomenon. no tricks."* That makes an **invariant**, not just a feature: `spawnSpread` (px position jitter), `spawnCone` (deg, angular width of the emission cone around `spawnAngle`) and the pre-existing `spawnSpeed` dual-range are the ONLY per-particle randomness anywhere in the simulation. Zero all three and 200 particles are genuinely identical and stay one dot forever — **verified, exactly 0.0 max pairwise separation after 60 simulated seconds**, which is the real test of the invariant, since any stray `rand()` added elsewhere in the spawn or step path would show up as a nonzero number here. If you add a per-particle property later (size jitter, lifetime, per-particle drag), it must default to no variation, or this breaks silently.
@@ -177,7 +214,7 @@ Reported as *"the balls leave some kind of shadow behind them. It's not the trai
 - **Trail targets are RGBA16F when `fieldFloatOK`** (`makeRenderTarget(w, h, true)` falls back to RGBA8 if the FBO is incomplete), so long tails fade smoothly rather than stair-stepping. The `min(c, 1)` clamp keeps additive overlap above 1.0 from making a float trail outlive Length.
 - All three new checks in the test were confirmed to FAIL against the pre-change `index.html` before being trusted.
 
-### Known limitation: particles do not collide with each other (still true at v1.67)
+### Known limitation: particles did not collide with each other (v1.67; Collide added 2026-12-06, see above)
 
 Only particle↔wall collision exists. Under gravity this is very visible and is **not** a bug: every particle independently seeks the room's lowest point and they all stack there at the same coordinates, so 120 balls render as one ball. Verified by measurement, not just by eye — in a flat-bottomed room all 120 settled at x=448, y≈854, the bottom vertex, exactly one radius clear of it. Fixing this properly needs a broad-phase (spatial hash) plus an impulse response; it was offered and deliberately not taken up, so anything that looks like "the pile collapses into a point" is this, not a regression in the wall physics.
 

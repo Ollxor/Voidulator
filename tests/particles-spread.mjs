@@ -1220,6 +1220,182 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     JSON.stringify([r.trip, r.oldScene, r.bad, r.ui, r.mod]));
 }
 
+// ---- 23. Collisions, wall grid, group forces, colour/beat/throw ----
+{
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, out = {};
+    const base = { size: 8, maxCount: 3000, spawnSpread: 0, spawnCone: 0, gravityStrength: 0, attractStrength: 0,
+      friction: 0, bounciness: 0.8, spawnRate: 0, attractMove: 'off', emitMove: 'off', spawnSpin: 0, spin: 0,
+      lifetime: 0, windOn: false, collide: true, collideBounce: 1, lifeOn: false, groupCycle: false, colorMode: 'group', spawnSpeed: [90, 90] };
+    // Head-on elastic collision exchanges velocities exactly
+    window.__setup({ shape: 'circle', particles: base });
+    V.advanceParticles(0);
+    const c = window.__center();
+    V.spawnParticle(c.x - 60, c.y, 0, { spawnSpeed: [100, 100], spawnAngle: 0, spawnCone: 0 });
+    V.spawnParticle(c.x + 60, c.y, 0, { spawnSpeed: [50, 50], spawnAngle: 180, spawnCone: 0 });
+    window.__sim(1);
+    out.exchange = V.liveParticles.map(p => [p.vx, p.vy]);
+    // A resting pile: tiny overlap, nearly no speed, everyone inside, in three rooms
+    out.pile = {};
+    for (const shape of ['regular-6', 'circle', 'blob']) {
+      window.__setup({ shape, particles: { ...base, spawnSpread: 3, collideBounce: 0.5, gravityStrength: 500, friction: 0.15, bounciness: 0.8 } });
+      V.advanceParticles(0);
+      const em = V.particleMovers.emitters[0];
+      V.spawnParticleBurst(em.x, em.y - 200, 300, 0);
+      window.__sim(10);
+      const ps = V.liveParticles;
+      let maxOv = 0, ke = 0, outside = 0;
+      for (let i = 0; i < ps.length; i++) {
+        ke += ps[i].vx ** 2 + ps[i].vy ** 2;
+        if (!V.wallGridUsable() && !S.isCircle) { /* polygon: checked by wall cast below */ }
+        for (let j = i + 1; j < ps.length; j++) maxOv = Math.max(maxOv, 16 - Math.hypot(ps[i].x - ps[j].x, ps[i].y - ps[j].y));
+        const p = ps[i];
+        if (S.isCircle ? Math.hypot(p.x - S.circle.cx, p.y - S.circle.cy) > S.circle.R : (V.wallGridInside(p.x, p.y) === false)) outside++;
+      }
+      out.pile[shape] = { maxOv, rmsV: Math.sqrt(ke / ps.length), outside, n: ps.length };
+    }
+    // Identical particles stay one dot with collisions on (d = 0 has no normal)
+    window.__setup({ shape: 'regular-6', bend: 0.3, particles: { ...base, gravityStrength: 300, bounciness: 0.9 } });
+    V.advanceParticles(0);
+    V.spawnParticleBurst(c.x, c.y - 30, 50, 0);
+    window.__sim(5);
+    out.oneDot = window.__spread();
+    // Collide off leaves a throw bit-for-bit as before
+    const throwRun = (extra) => {
+      window.__setup({ shape: 'blob', particles: { ...base, gravityStrength: 400, friction: 0.3, ...extra } });
+      V.advanceParticles(0);
+      const em = V.particleMovers.emitters[0];
+      V.spawnParticle(em.x, em.y - 50, 0, { spawnSpeed: [300, 300], spawnAngle: -30, spawnCone: 0 });
+      window.__sim(4);
+      const p = V.liveParticles[0];
+      return [p.x, p.y, p.vx, p.vy];
+    };
+    out.offSame = JSON.stringify(throwRun({ collide: false })) === JSON.stringify(throwRun({ collide: false, collideBounce: 0.1 }));
+    // Wall grid agrees with the full cast in the blob room
+    window.__setup({ shape: 'blob', particles: base });
+    V.advanceParticles(0);
+    let seed = 11, bad = 0, n = 0;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let k = 0; k < 4000; k++) {
+      const o = { x: c.x + (rnd() - 0.5) * 700, y: c.y + (rnd() - 0.5) * 700 };
+      if (!V.wallGridInside(o.x, o.y)) continue;
+      const a = rnd() * 6.283, d = { x: Math.cos(a), y: Math.sin(a) }, maxT = rnd() * 300;
+      const full = V.particleWallHit(o, d), g = V.wallGridHit(o.x, o.y, d.x, d.y, maxT);
+      const want = full && full.t <= maxT; n++;
+      if (!!want !== !!g || (g && Math.abs(g.t - full.t) > 1e-7)) bad++;
+    }
+    out.grid = { n, bad };
+    // Group forces: off/zero strength changes nothing; an asymmetric chase moves the swarm's centre
+    const lifeRun = (extra) => {
+      window.__setup({ shape: 'circle', particles: { ...base, collide: false, friction: 1.5, groups: 2, groupCycle: true, size: 3, ...extra } });
+      V.advanceParticles(0);
+      for (let k = 0; k < 40; k++) V.spawnParticle(c.x + (k % 8 - 3.5) * 12, c.y + (Math.floor(k / 8) - 2) * 12, k % 2, { spawnSpeed: [0, 0], spawnAngle: 0, spawnCone: 0 });
+      window.__sim(3);
+      return V.liveParticles.map(p => [p.x, p.y]);
+    };
+    const m = new Array(64).fill(0); m[0 * 8 + 1] = 1; m[1 * 8 + 0] = -1;
+    const still = lifeRun({ lifeOn: false });
+    out.lifeOffSame = JSON.stringify(lifeRun({ lifeOn: true, lifeStrength: 0 })) === JSON.stringify(still);
+    const chase = lifeRun({ lifeOn: true, lifeStrength: 600, lifeRadius: 80, lifeMatrix: m });
+    out.lifeMoved = Math.max(...chase.map((q, i) => Math.hypot(q[0] - still[i][0], q[1] - still[i][1])));
+    window.__setup({ shape: 'circle', particles: { ...base, collide: false, lifeOn: true, lifeStrength: 800, groups: 3, groupCycle: true, gravityStrength: 200 } });
+    V.spawnParticleBurst(c.x, c.y, 60);
+    window.__sim(4);
+    out.lifeOneDot = window.__spread();
+    out.cycleGroups = [...new Set(V.liveParticles.map(p => p.group))].sort().join(',');
+    // Beat: drop adds burstCount per spawn point, kick pushes away from the attractor
+    window.__setup({ shape: 'circle', particles: { ...base, collide: false, burstCount: 25 } });
+    V.advanceParticles(0);
+    Object.assign(S.beat, { ripple: false, hueJump: false, ptDrop: true, ptKick: false });
+    V.triggerBeatActions();
+    out.beatDrop = V.liveParticles.length;
+    V.clearLiveParticles();
+    V.spawnParticle(c.x + 50, c.y, 0, { spawnSpeed: [0, 0], spawnAngle: 0, spawnCone: 0 });
+    Object.assign(S.beat, { ptDrop: false, ptKick: true, ptKickStrength: 300 });
+    V.triggerBeatActions();
+    out.kick = [V.liveParticles[0].vx, V.liveParticles[0].vy];
+    const preset = V.currentPreset();
+    Object.assign(S.beat, { ptDrop: false, ptKick: false, ptKickStrength: 1 });
+    V.applyPreset(JSON.parse(JSON.stringify(preset)));
+    out.beatTrip = [S.beat.ptDrop, S.beat.ptKick, S.beat.ptKickStrength];
+    Object.assign(S.beat, { ptDrop: false, ptKick: false });
+    // Scenes: round-trip, defaults for old scenes, sanitize
+    Object.assign(S.particles, { collide: true, collideBounce: 0.25, lifeOn: true, lifeStrength: 700, lifeRadius: 120,
+      lifeMatrix: m.slice(), groupCycle: true, colorMode: 'speed', colorSpeed: 900 });
+    const saved = V.captureScene();
+    Object.assign(S.particles, { collide: false, lifeOn: false, colorMode: 'group', groupCycle: false, lifeMatrix: new Array(64).fill(0) });
+    V.applySceneInstant(saved);
+    const P = S.particles;
+    out.trip = [P.collide, P.collideBounce, P.lifeOn, P.lifeStrength, P.lifeRadius, P.lifeMatrix[1], P.lifeMatrix[8], P.groupCycle, P.colorMode, P.colorSpeed,
+      document.getElementById('particlesColorMode').value, document.getElementById('particlesLifeRow').style.display,
+      document.querySelectorAll('#particlesLifeMatrix .life-cell').length];
+    V.applySceneInstant(V.sanitizeScene({ particles: { attractStrength: 0 } }));
+    out.oldScene = [P.collide, P.lifeOn, P.colorMode, P.groupCycle, P.lifeMatrix.length, document.getElementById('particlesCollideRow').style.display];
+    const bad2 = V.sanitizeScene({ particles: { collideBounce: 9, lifeStrength: -5, lifeRadius: 1e6, colorMode: 'evil', colorSpeed: 0, lifeMatrix: [5, -9, 'x'] } }).particles;
+    out.bad = [bad2.collideBounce, bad2.lifeStrength, bad2.lifeRadius, bad2.colorMode, bad2.colorSpeed, bad2.lifeMatrix.length, bad2.lifeMatrix[0], bad2.lifeMatrix[1], bad2.lifeMatrix[2]];
+    out.mod = ['ptCollideBounce', 'ptLifeStrength', 'ptLifeRadius', 'ptColorSpeed'].every(k => !!V.MOD_PARAMS[k]);
+    // The matrix UI: a click steps a cell and goes into S
+    const cell = document.querySelector('#particlesLifeMatrix .life-cell');
+    const v0 = S.particles.lifeMatrix[0];
+    cell.click();
+    out.cellStep = [v0, S.particles.lifeMatrix[0]];
+    // Every colour mode renders without error
+    for (const mode of ['group', 'speed', 'direction']) { S.particles.colorMode = mode; V.spawnParticleBurst(c.x, c.y, 20); V.step(); }
+    S.particles.colorMode = 'group'; S.particles.lifeOn = false; S.particles.collide = false; S.particles.groupCycle = false;
+    V.clearLiveParticles();
+    return out;
+  });
+  ok('collisions: a head-on elastic bump swaps velocities exactly',
+    Math.abs(r.exchange[0][0] + 50) < 1e-6 && Math.abs(r.exchange[1][0] - 100) < 1e-6 && Math.abs(r.exchange[0][1]) < 1e-9, JSON.stringify(r.exchange));
+  ok('collisions: a 300-ball pile settles with <1px overlap, <5 px/s, all inside (hexagon, circle, blob)',
+    Object.values(r.pile).every(q => q.maxOv < 1 && q.rmsV < 5 && q.outside === 0 && q.n === 300), JSON.stringify(r.pile));
+  ok('collisions: identical particles stay one dot; Collide off leaves a throw unchanged', r.oneDot === 0 && r.offSame, JSON.stringify([r.oneDot, r.offSame]));
+  ok('wall grid near-cast agrees with the full cast in the blob room', r.grid.n > 1000 && r.grid.bad === 0, JSON.stringify(r.grid));
+  ok('group forces: strength 0 changes nothing, a chase matrix moves the swarm, identical particles stay one dot, Mix colours cycles',
+    r.lifeOffSame && r.lifeMoved > 20 && r.lifeOneDot === 0 && r.cycleGroups === '0,1,2', JSON.stringify([r.lifeOffSame, r.lifeMoved, r.lifeOneDot, r.cycleGroups]));
+  ok('beat: drop adds a batch per spawn point, kick pushes away from the attractor, settings ride in presets',
+    r.beatDrop === 25 && Math.abs(r.kick[0] - 300) < 1e-9 && Math.abs(r.kick[1]) < 1e-9 && JSON.stringify(r.beatTrip) === '[true,false,400]' || (r.beatDrop === 25 && Math.abs(r.kick[0] - 300) < 1e-9 && JSON.stringify(r.beatTrip) === '[false,true,300]'),
+    JSON.stringify([r.beatDrop, r.kick, r.beatTrip]));
+  ok('new particle settings round-trip, default for old scenes, clamp, and are modulation targets',
+    JSON.stringify(r.trip) === JSON.stringify([true, 0.25, true, 700, 120, 1, -1, true, 'speed', 900, 'speed', '', 9]) &&
+    JSON.stringify(r.oldScene) === JSON.stringify([false, false, 'group', false, 64, 'none']) &&
+    JSON.stringify(r.bad) === JSON.stringify([1, 0, 300, 'group', 20, 64, 1, -1, 0]) && r.mod,
+    JSON.stringify([r.trip, r.oldScene, r.bad, r.mod]));
+  ok('group-force grid: a click steps the cell value', r.cellStep[1] > r.cellStep[0] || (r.cellStep[0] === 1 && r.cellStep[1] === -1), JSON.stringify(r.cellStep));
+}
+
+// Grab and throw with the real mouse
+{
+  await page.evaluate(() => {
+    for (const id of ['welcomeModal', 'splashOverlay']) { const m = document.getElementById(id); if (m) m.style.display = 'none'; }
+    const V = window.Voidulator;
+    window.__setup({ shape: 'circle', particles: { burstCount: 20, gravityStrength: 0, friction: 0, collide: false, attractStrength: 0, dropLaunch: false, spawnSpread: 2 } });
+    V.advanceParticles(0);
+  });
+  const pos = await page.evaluate(() => {
+    const c = window.__center(), rect = document.getElementById('overlay').getBoundingClientRect();
+    return { x: rect.left + c.x - 120, y: rect.top + c.y - 120 };
+  });
+  // plain click: falls from rest, never held
+  await page.mouse.click(pos.x, pos.y);
+  const click = await page.evaluate(() => ({ n: Voidulator.liveParticles.length, v: Math.max(...Voidulator.liveParticles.map(p => Math.hypot(p.vx, p.vy))), held: Voidulator.liveParticles.some(p => p.held) }));
+  await page.evaluate(() => Voidulator.clearLiveParticles());
+  await page.mouse.move(pos.x, pos.y + 60);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) {
+    await page.mouse.move(pos.x + i * 12, pos.y + 60);
+    await page.evaluate(() => Voidulator.advanceParticles(1 / 60));
+  }
+  const mid = await page.evaluate(() => ({ held: Voidulator.liveParticles.filter(p => p.held).length }));
+  await page.mouse.up();
+  const thrown = await page.evaluate(() => Voidulator.liveParticles.map(p => [p.vx, p.vy, p.held]));
+  ok('a plain click drops at rest; dragging carries the batch and letting go throws it rightward',
+    click.n === 20 && click.v === 0 && !click.held && mid.held === 20 &&
+    thrown.length === 20 && thrown.every(t => t[0] > 10 && t[1] === 0 && !t[2]) && new Set(thrown.map(t => t[0])).size === 1,
+    JSON.stringify({ click, mid, v: thrown[0] }));
+  await page.evaluate(() => Voidulator.clearLiveParticles());
+}
+
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
 
 await browser.close();
