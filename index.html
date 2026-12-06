@@ -9279,16 +9279,48 @@ void main() {
   let particleStepAcc = 0;
   function particleStepAlpha() { return clamp(particleStepAcc / PARTICLE_DT, 0, 1); }
 
+  // A fixed step has a trap on a slow machine: when one step costs more
+  // wall time than the 1/120 s it simulates, a frame takes longer, banks
+  // more time, and the next frame has to run even more steps. Measured with
+  // the Particle life recipe at 4x CPU throttling (a mid-range phone): the
+  // page sank to 7 fps running the 12-step cap every frame, where one step
+  // per frame would have kept 60. So the steps are timed, and a frame that
+  // can't fit its steps into PARTICLE_BUDGET_MS first takes fewer, longer
+  // steps (up to 1/60 s, the step this physics ran on before the fixed
+  // step; strands at full stiffness stay stable on it, just looser: ~6%
+  // mean link stretch instead of ~2%), and past that lets the scene run in
+  // slow motion rather than starve the page.
+  // Only an overloaded frame changes anything: below the budget it is the
+  // plain fixed step, bit for bit.
+  const PARTICLE_BUDGET_MS = 8;
+  let particleStepMs = 0;   // running average of one step's cost (0 = not measured yet)
+  let particleBudgetMs = PARTICLE_BUDGET_MS;  // the debug handle can raise it (tests that need exact steps)
+  let particleStepCount = 0;  // steps run so far (debug handle only)
+
   function advanceParticles(dtSec) {
     if (!S.particles.enabled) return;
     particleStepAcc += Math.max(0, dtSec || 0);
+    const want = Math.min(PARTICLE_MAX_STEPS, Math.floor(particleStepAcc / PARTICLE_DT));
+    const afford = particleStepMs > 0 ? Math.max(1, Math.floor(particleBudgetMs / particleStepMs)) : PARTICLE_MAX_STEPS;
     let steps = 0;
-    while (particleStepAcc >= PARTICLE_DT && steps < PARTICLE_MAX_STEPS) {
-      particleStepAcc -= PARTICLE_DT;
-      stepParticlesFixed(PARTICLE_DT);
-      steps++;
+    const t0 = want ? performance.now() : 0;
+    if (want <= afford) {
+      while (particleStepAcc >= PARTICLE_DT && steps < PARTICLE_MAX_STEPS) {
+        particleStepAcc -= PARTICLE_DT;
+        stepParticlesFixed(PARTICLE_DT);
+        steps++;
+      }
+      if (steps === PARTICLE_MAX_STEPS && particleStepAcc >= PARTICLE_DT) particleStepAcc = 0;
+    } else {
+      const h = Math.min(2 * PARTICLE_DT, particleStepAcc / afford);
+      for (; steps < afford; steps++) stepParticlesFixed(h);
+      particleStepAcc = 0;  // what didn't fit is dropped: slow motion, not a backlog
     }
-    if (steps === PARTICLE_MAX_STEPS && particleStepAcc >= PARTICLE_DT) particleStepAcc = 0;
+    if (steps) {
+      particleStepCount += steps;
+      const ms = (performance.now() - t0) / steps;
+      particleStepMs = particleStepMs > 0 ? particleStepMs + (ms - particleStepMs) * 0.25 : ms;
+    }
     // A frame shorter than one step (above 120 Hz, or a 0-dt call after a
     // slider moved the formation) runs no step, but the markers and the
     // attractor must still follow the settings this frame.
@@ -18325,6 +18357,10 @@ void main() {
       activateRings, syncRingsUI,
       spawnParticle, spawnParticleBurst, dropParticleBurst, clearLiveParticles, advanceParticles, particleWallHit, computePath,
       particleStepAlpha, particleLifeAlpha, PARTICLE_DT,
+      // Physics time budget per frame (ms) and the measured cost of one step
+      get particleBudgetMs() { return particleBudgetMs; }, set particleBudgetMs(v) { particleBudgetMs = v; },
+      get particleStepMs() { return particleStepMs; }, set particleStepMs(v) { particleStepMs = v; },
+      get particleStepCount() { return particleStepCount; },
       get liveParticles() { return liveParticles; },
       // Mover positions this frame (px): the attractor and spawn point after
       // the mover's offset, and the placed ("home") points they move around

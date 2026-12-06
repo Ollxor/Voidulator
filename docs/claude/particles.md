@@ -101,6 +101,16 @@ Roadmap item 5, the physics-core part.
 - Still open from item 5: a typed-array pool, dt-based trail fade (app-wide), table binding for the older hand-written sliders.
 - Tested in `particles-spread.mjs` §21.
 
+### Physics budget: a slow machine degrades instead of spiralling (2026-12-06)
+
+**The fixed step had a spiral of death, found after the fact by modelling a phone.** When one step costs more wall time than the 1/120 s it simulates, a frame runs long, banks more time, and the next frame runs more steps. Measured with a closed-loop model (`advanceParticles` timed for real, plus 6 ms of render, rounded up to 60 Hz vsync and fed back as the next dt) under CDP `Emulation.setCPUThrottlingRate`: the **Particle life** recipe (800 particles) ran at 60 fps unthrottled but **7.5 fps at 4×**, every frame at the 12-step cap. One step per frame would have kept 60.
+
+- **`PARTICLE_BUDGET_MS` = 8.** `advanceParticles()` keeps a running average of one step's cost (`particleStepMs`, EMA 0.25, measured with `performance.now()` around the steps). If the whole steps it wants don't fit `budget / cost`, it runs `afford = max(1, floor(budget / cost))` steps of `h = min(2·PARTICLE_DT, acc / afford)` and drops the rest of the accumulator. So it first takes fewer, longer steps (real time kept up to 1/60 s steps, the step this physics ran on before the fixed step), and past that runs in slow motion at a working frame rate. Under budget it is the plain fixed step, bit for bit (tested).
+- After the fix, same model: 60 fps at 4× and 30 fps at 6×. The real-throttle numbers in headless are noisy (step cost at "4×" ranged 7–14 ms between runs), so the test doesn't use them: §26 **injects** the step cost through `Voidulator.particleStepMs` (read before the steps, re-measured after) and runs the same closed loop deterministically. Negative control in the same section: budget `Infinity` (the old behaviour) with a 10 ms step reaches the 12-step cap at 7.6 fps.
+- **Strands on the 1/60 s step are stable but looser**: at full stiffness, mean link stretch ~6% instead of ~2%, the worst link swings 0.6–1.0 instead of 0.2–0.6, no growth over 20 s. At stiffness 0.5 the two step sizes look the same. Accepted, because it only happens on a machine that's already overloaded; slow motion would be the alternative.
+- **Every other particles-spread section sets `Voidulator.particleBudgetMs = Infinity`** (in the shared setup): they measure the physics, and a slow test machine must not change their step sizes. A new test that needs exact steps should do the same; one that tests the budget sets it to 8 and injects `particleStepMs` before each call. `Voidulator.particleStepCount` counts steps run.
+- An unmeasured cost (0, the first call) means no limit, so the first frame after enabling runs its full steps.
+
 ### Wind: curl-noise air flow (2026-12-06)
 
 Roadmap item 6, first feature. `windOn` (toggle, off by default, the sub-row hides while off) plus `windSpeed` (px/s, the air's typical speed), `windGrip` (1/s), `windScale` (eddy size as a fraction of the room's diameter) and `windEvolve` (noise time per second, 0 = frozen).

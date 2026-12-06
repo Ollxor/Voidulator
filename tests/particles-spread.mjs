@@ -54,6 +54,10 @@ await page.evaluate(() => {
   };
   // Advance the physics only (no rendering) at a fixed dt, so the result is
   // reproducible and not tied to real frame timing.
+  // The physics budget (see §26) trades accuracy for speed only when a step
+  // is slow. These sections measure the physics itself, so they run without
+  // it: exactly the fixed step, however slow this machine or SwiftShader is.
+  window.Voidulator.particleBudgetMs = Infinity;
   window.__sim = (seconds, dt = 1 / 60) => {
     const n = Math.round(seconds / dt);
     for (let i = 0; i < n; i++) window.Voidulator.advanceParticles(dt);
@@ -1488,6 +1492,96 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
     thrown.length === 20 && thrown.every(t => t[0] > 10 && t[1] === 0 && !t[2]) && new Set(thrown.map(t => t[0])).size === 1,
     JSON.stringify({ click, mid, v: thrown[0] }));
   await page.evaluate(() => Voidulator.clearLiveParticles());
+}
+
+// ---- 26. Physics budget: a slow machine degrades, it doesn't spiral ----
+// The step cost the budget sees is injected (Voidulator.particleStepMs is
+// read before the steps and re-measured after), so this checks the
+// controller deterministically, whatever this machine's real speed. The
+// closed loop models a frame as (steps run × step cost) + render cost,
+// rounded up to 60 Hz vsync, and feeds that back as the next dt, as
+// loopBody does. Budget Infinity is the old behaviour: the negative control.
+{
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, out = {};
+    const DT = V.PARTICLE_DT, VS = 1000 / 60;
+    const ageOf = () => V.liveParticles[0].age;
+    const one = () => {
+      window.__setup({ shape: 'circle', particles: { spawnRate: 0, lifetime: 0, gravityStrength: 300, attractStrength: 0, windOn: false,
+        collide: false, lifeOn: false, strands: false, spawnSpread: 0, spawnCone: 0, spawnSpeed: [150, 150] } });
+      V.spawnParticleBurst(S.circle.cx, S.circle.cy - 100, 1);
+    };
+    const loop = (costMs, budget, frames = 120) => {
+      one();
+      V.particleBudgetMs = budget;
+      let dt = 1 / 60, wall = 0, steps = [], a0 = ageOf();
+      for (let f = 0; f < frames; f++) {
+        const c0 = V.particleStepCount;
+        V.particleStepMs = costMs;
+        V.advanceParticles(dt);
+        const n = V.particleStepCount - c0;
+        const frameMs = Math.ceil((n * costMs + 6) / VS - 1e-9) * VS;
+        steps.push(n); wall += frameMs / 1000;
+        dt = Math.min(frameMs, 100) / 1000;
+      }
+      const tail = steps.slice(30);
+      return { maxSteps: Math.max(...tail), fps: +(frames / wall).toFixed(1), simSpeed: +((ageOf() - a0) / wall).toFixed(3) };
+    };
+    // A step dearer than the 1/120 s it simulates: the old loop runs away to the cap
+    out.old10 = loop(10, Infinity);
+    out.new10 = loop(10, 8);
+    // 5 ms: two steps per 60 Hz frame don't fit 8 ms, one 1/60 s step does, in real time
+    out.new5 = loop(5, 8);
+    // Far over budget: slow motion at a working frame rate
+    out.new30 = loop(30, 8);
+    // Under budget: the plain fixed step, positions identical to budget Infinity
+    const track = (budget, cost) => {
+      one(); V.particleBudgetMs = budget;
+      for (let i = 0; i < 240; i++) { V.particleStepMs = cost; V.advanceParticles(i % 3 ? 1 / 60 : 1 / 30); }
+      const p = V.liveParticles[0]; return [p.x, p.y, p.vx, p.vy, p.age];
+    };
+    out.sameUnder = JSON.stringify(track(Infinity, 1)) === JSON.stringify(track(8, 1));
+    out.diffOver = JSON.stringify(track(Infinity, 1)) !== JSON.stringify(track(8, 7));
+    // Unmeasured (0) means no limit yet
+    one(); V.particleBudgetMs = 8; V.particleStepMs = 0;
+    let c0 = V.particleStepCount; V.advanceParticles(0.2); out.firstCall = V.particleStepCount - c0;
+    // Strands at full stiffness stay stable on the longer 1/60 s step for 20 s
+    window.__setup({ shape: 'regular-5', particles: { size: 2, maxCount: 3000, spawnSpread: 0, spawnCone: 0, spawnSpeed: [200, 200],
+      spawnAngle: -60, gravityStrength: 400, attractStrength: 0, friction: 0.2, bounciness: 0.8, spawnRate: 30, attractMove: 'off',
+      emitMove: 'off', spawnSpin: 120, spin: 0, lifetime: 0, windOn: false, collide: false, lifeOn: false, groupCycle: false,
+      strands: true, strandStiff: 1, strandWidth: 2, emittersNorm: [{ nx: 0.5, ny: 0.6 }] } });
+    V.advanceParticles(0);
+    c0 = V.particleStepCount;
+    for (let i = 0; i < 1200; i++) { V.particleStepMs = 1e6; V.advanceParticles(1 / 60); }
+    out.strandSteps = V.particleStepCount - c0;
+    let sum = 0, cnt = 0, worst = 0, maxV = 0, finite = true;
+    for (const p of V.liveParticles) {
+      const v = Math.hypot(p.vx, p.vy); maxV = Math.max(maxV, v); if (!isFinite(v)) finite = false;
+      if (p.prev && !p.prev.dead && p.rest > 0) {
+        const e = Math.abs(Math.hypot(p.x - p.prev.x, p.y - p.prev.y) / p.rest - 1);
+        sum += e; cnt++; worst = Math.max(worst, e);
+      }
+    }
+    out.strands = { mean: +(sum / cnt).toFixed(4), worst: +worst.toFixed(3), maxV: Math.round(maxV), finite, n: V.liveParticles.length };
+    S.particles.spawnRate = 0; V.clearLiveParticles();
+    V.particleBudgetMs = Infinity;
+    return out;
+  });
+  ok('negative control: with no budget, a 10 ms step runs away to the 12-step cap and ~8 fps',
+    r.old10.maxSteps === 12 && r.old10.fps < 10, JSON.stringify(r.old10));
+  ok('budget: a 10 ms step runs one 1/60 s step a frame, 60 fps, real time',
+    r.new10.maxSteps === 1 && r.new10.fps > 59 && Math.abs(r.new10.simSpeed - 1) < 0.01, JSON.stringify(r.new10));
+  ok('budget: a 5 ms step (two would not fit) also keeps 60 fps in real time',
+    r.new5.maxSteps === 1 && r.new5.fps > 59 && Math.abs(r.new5.simSpeed - 1) < 0.01, JSON.stringify(r.new5));
+  ok('budget: a 30 ms step keeps 20 fps (not ~3) and runs in slow motion instead',
+    r.new30.maxSteps === 1 && r.new30.fps > 19.9 && r.new30.simSpeed > 0.3 && r.new30.simSpeed < 0.9, JSON.stringify(r.new30));
+  ok('budget: under it the motion is bit-identical to no budget; over it, it is not; an unmeasured cost runs the full steps',
+    r.sameUnder && r.diffOver && r.firstCall === 12, JSON.stringify([r.sameUnder, r.diffOver, r.firstCall]));
+  // Looser than on 1/120 s steps (mean link error ~6% vs ~2%, the worst
+  // link swings 0.6-1.0 vs 0.2-0.6) but bounded: no growth over 20 s.
+  ok('budget: strands at full stiffness stay stable on 1/60 s steps for 20 s (looser, not blowing up)',
+    r.strandSteps === 1200 && r.strands.finite && r.strands.mean < 0.1 && r.strands.worst < 1.5 && r.strands.maxV < 2000,
+    JSON.stringify([r.strandSteps, r.strands]));
 }
 
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
