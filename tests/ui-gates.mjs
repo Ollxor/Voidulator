@@ -68,6 +68,15 @@ const REACHABILITY_EXEMPT = {
   particlesWindScaleNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
   particlesWindEvolve: 'Wind sub-group: only shown when particle Wind is on (off by default)',
   particlesWindEvolveNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
+  particlesCollideBounce: 'Collide sub-group: only shown when particle Collide is on (off by default)',
+  particlesCollideBounceNum: 'Collide sub-group: only shown when particle Collide is on (off by default)',
+  particlesLifeStrength: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
+  particlesLifeStrengthNum: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
+  particlesLifeRadius: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
+  particlesLifeRadiusNum: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
+  particlesLifeRandomBtn: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
+  particlesLifeDefaultBtn: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
+  particlesLifeClearBtn: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
 };
 
 /** Direction A spec — the fidelity target (see the reference artifact).

@@ -548,6 +548,23 @@
   }
   .particle-group-sw:hover { border-color: var(--control-edge); }
   .particle-group-sw.active { border-color: var(--text); }
+  .life-matrix {
+    display: grid;
+    gap: 3px;
+    align-items: center;
+    justify-items: center;
+    margin: 8px 0 6px;
+  }
+  .life-dot { width: 12px; height: 12px; border-radius: 50%; }
+  .life-cell {
+    width: 26px; height: 26px;
+    border-radius: 4px;
+    border: 1px solid var(--control-edge);
+    padding: 0;
+    cursor: ns-resize;
+    touch-action: none;
+  }
+  .life-cell:hover { border-color: var(--text); }
   input[type="color"] {
     -webkit-appearance: none;
     appearance: none;
@@ -3118,6 +3135,45 @@
         <div class="hint" data-i18n="hintParticlesGravity">Gravity pulls everything one way (90° is down). The attractor pulls toward the gold ring in the room, or pushes away when negative; drag the ring to move it. Even pulls equally everywhere, Spring pulls harder the further away a particle is, Orbit pulls harder up close, so a sideways throw ends up circling it.</div>
 
         <div class="subgrid" style="margin-top:8px;">
+          <label data-i18n="particlesCollide">Collide</label>
+          <button class="btn" id="particlesCollideToggle">Off</button>
+        </div>
+        <div class="subgrid" id="particlesCollideRow">
+          <label class="clickable" data-reset="particlesCollideBounce" data-i18n="particlesCollideBounce">Collision bounce</label>
+          <div class="ctrl-row">
+            <input id="particlesCollideBounce" type="range" min="0" max="1" step="0.01" value="0.5">
+            <input id="particlesCollideBounceNum" type="number" min="0" max="1" step="0.01" value="0.5">
+          </div>
+        </div>
+        <div class="hint" data-i18n="hintParticlesCollide">Collide makes particles bump into each other instead of passing through, so they pile up, stack and push each other around. Collision bounce is how much speed a bump keeps.</div>
+
+        <div class="subgrid" style="margin-top:8px;">
+          <label data-i18n="particlesLife">Group forces</label>
+          <button class="btn" id="particlesLifeToggle">Off</button>
+        </div>
+        <div id="particlesLifeRow">
+          <div class="subgrid">
+            <label class="clickable" data-reset="particlesLifeStrength" data-i18n="particlesLifeStrength">Force</label>
+            <div class="ctrl-row">
+              <input id="particlesLifeStrength" type="range" min="0" max="1500" step="10" value="300">
+              <input id="particlesLifeStrengthNum" type="number" min="0" max="1500" step="10" value="300">
+            </div>
+            <label class="clickable" data-reset="particlesLifeRadius" data-i18n="particlesLifeRadius">Reach</label>
+            <div class="ctrl-row">
+              <input id="particlesLifeRadius" type="range" min="10" max="300" step="1" value="80">
+              <input id="particlesLifeRadiusNum" type="number" min="10" max="300" step="1" value="80">
+            </div>
+          </div>
+          <div id="particlesLifeMatrix" class="life-matrix"></div>
+          <div class="btn-row">
+            <button class="btn" id="particlesLifeRandomBtn" data-i18n="particlesLifeRandom">Randomise</button>
+            <button class="btn" id="particlesLifeDefaultBtn" data-i18n="particlesLifeDefault">Chase</button>
+            <button class="btn" id="particlesLifeClearBtn" data-i18n="particlesClear">Clear</button>
+          </div>
+        </div>
+        <div class="hint" data-i18n="hintParticlesLife">Group forces let the colour groups attract or repel each other, so the swarm forms cells, chains and creatures that chase each other. In the grid each row is a group and each column what it feels toward another group: green pulls, red pushes. Click a cell to step through values or drag it up and down. Rows and columns needn't match: if red chases blue while blue flees red, they keep moving. Works best with several colour groups and some friction.</div>
+
+        <div class="subgrid" style="margin-top:8px;">
           <label class="clickable" data-reset="particlesSpawnRate" data-i18n="particlesSpawnRate">Continuous spawn</label>
           <div class="ctrl-row">
             <input id="particlesSpawnRate" type="range" min="0" max="200" step="1" value="0">
@@ -3231,7 +3287,7 @@
           <button class="btn" id="particlesDropBtn" data-i18n="particlesDrop">Drop</button>
           <button class="btn" id="particlesClearBtn" data-i18n="particlesClear">Clear</button>
         </div>
-        <div class="hint" data-i18n="hintParticlesSpawn">Drag the spawn marker in the room to move it. Click anywhere else in the room to drop particles there: they start at rest and fall, unless Launch is on.</div>
+        <div class="hint" data-i18n="hintParticlesSpawn">Drag the spawn marker in the room to move it. Click anywhere else in the room to drop particles there: they start at rest and fall, unless Launch is on. Keep the button down and drag to carry them; let go mid-swing to throw them.</div>
         <div class="hint" data-i18n="hintParticlesSpread">Start spread, Direction spread and the Spawn speed range are the only things that make two particles differ — at exactly zero on all three they are identical and stay one dot forever. Just above zero, a drop looks like a single particle that only reveals itself as a crowd once the room's own geometry has pulled the copies apart. Bent walls do that fastest, then an ellipse or blob; a plain circle or regular polygon barely separates them at all, so widen the cone there.</div>
 
         <div class="subgrid" style="margin-top:8px;">
@@ -3255,7 +3311,23 @@
           </select>
         </div>
         <div id="particlesGroupSwatches" class="particle-group-swatches"></div>
-        <div class="hint" data-i18n="hintParticlesGroups">Pick a colour, then Drop or turn on continuous spawn — new particles use whichever group is selected here, so you can build up a pattern one colour at a time.</div>
+        <div class="subgrid">
+          <label data-i18n="particlesGroupCycle">Mix colours</label>
+          <button class="btn" id="particlesGroupCycleToggle">Off</button>
+          <label data-i18n="particlesColorBy">Colour by</label>
+          <select id="particlesColorMode">
+            <option value="group" data-i18n="particlesColorGroup">Group</option>
+            <option value="speed" data-i18n="particlesColorSpeed">Speed</option>
+            <option value="direction" data-i18n="particlesColorDirection">Direction</option>
+          </select>
+          <label class="clickable" id="lblParticlesColorSpeed" data-reset="particlesColorSpeed" data-i18n="particlesColorSpeedMax">Top speed</label>
+          <div class="ctrl-row" id="particlesColorSpeedRow">
+            <input id="particlesColorSpeed" type="range" min="20" max="2000" step="10" value="400">
+            <input id="particlesColorSpeedNum" type="number" min="20" max="2000" step="10" value="400">
+          </div>
+        </div>
+        <div class="hint" data-i18n="hintParticlesColorBy">Colour by Speed runs slow particles through the scheme's colours to fast ones, reaching the last colour at Top speed. Direction colours each particle by the way it is heading, round the colour wheel.</div>
+        <div class="hint" data-i18n="hintParticlesGroups">Pick a colour, then Drop or turn on continuous spawn — new particles use whichever group is selected here, so you can build up a pattern one colour at a time. Mix colours gives new particles every group in turn instead.</div>
       </div>
     </div>
 
@@ -3550,7 +3622,17 @@
           <div class="btn-row"><button class="btn" id="beatHueToggle">Off</button></div>
           <label data-i18n="hueStepDeg">Hue step (&deg;)</label>
           <div class="dual-range-slot" id="beatHueStepSlot"></div>
+          <label data-i18n="onBeatPtDrop">On beat: drop particles</label>
+          <div class="btn-row"><button class="btn" id="beatPtDropToggle">Off</button></div>
+          <label data-i18n="onBeatPtKick">On beat: kick particles</label>
+          <div class="btn-row"><button class="btn" id="beatPtKickToggle">Off</button></div>
+          <label class="clickable" data-reset="beatPtKickStrength" data-i18n="beatKickStrength">Kick strength</label>
+          <div class="ctrl-row">
+            <input id="beatPtKickStrength" type="range" min="0" max="1500" step="10" value="400">
+            <input id="beatPtKickStrengthNum" type="number" min="0" max="1500" step="10" value="400">
+          </div>
         </div>
+        <div class="hint" data-i18n="hintBeatParticles">In Particles mode a beat can drop a batch at every spawn point, and kick every particle outward from the gold attractor ring by Kick strength (px/s).</div>
         <div class="hint" data-i18n="hintBeat">Needs mic listening. Tracks a narrow kick band (40&ndash;120 Hz), so it locks onto the kick rather than the whole mix, and it ignores the Sensitivity slider above &mdash; retuning levels won't break it. Lower Sensitivity here = more beats; raise it if snares or hats trigger. The beat envelope is also a source in the Modulation Matrix.</div>
       </div>
     </div>
@@ -4147,6 +4229,13 @@
       windGrip: 1.5,        // 1/s, how fast a particle takes on the air's velocity
       windScale: 0.5,       // eddy size as a fraction of the room's diameter
       windEvolve: 0.2,      // how fast the pattern changes (noise units per second, 0 = frozen)
+      // Particle <-> particle (collideParticles / applyLifeForces)
+      collide: false,        // equal-mass discs bump instead of passing through
+      collideBounce: 0.5,    // restitution of a particle-particle bump
+      lifeOn: false,         // group forces ("particle life")
+      lifeStrength: 300,     // px/s^2 at the peak of the force profile
+      lifeRadius: 80,        // px, how far a particle feels the others
+      lifeMatrix: defaultLifeMatrix(), // 8x8, row = feeling group, column = felt group, -1..1
       spawnRate: 0,         // continuous spawn, particles/sec (0 = off)
       spawnSpeed: [60, 160], // initial speed range at spawn, px/s
       spawnSpread: 3,        // px — radius of the random position jitter at spawn. 0 means every particle starts at the EXACT same point, which is the whole point of the control: with the direction cone narrow too, a drop of 200 renders as one dot and only separates later, from the room's own geometry rather than from any staged offset.
@@ -4162,6 +4251,9 @@
       dropAngle: 0,          // deg, same convention as spawnAngle
       dropCone: 360,         // deg, same convention as spawnCone
       groups: 3,              // population colour groups
+      groupCycle: false,
+      colorMode: 'group',      // group | speed (palette ramp, slow → fast) | direction (hue = heading)
+      colorSpeed: 400,         // px/s at the top of the speed ramp       // new particles take the groups in turn instead of only activeGroup (deterministic, so no per-particle randomness)
       activeGroup: 0,          // which group new particles are currently assigned to — pick your colour, then drop a batch, like choosing a paint before a brush stroke
       scheme: 'rainbow',       // palette scheme (generatePalette) seeding S.particles.palette, one colour per group
       palette: [{ h: 0, s: 80, l: 55 }],
@@ -4283,7 +4375,10 @@
       hist: [],          // rolling history of raw bass energy
       ripple: false,     // on beat: spawn center ripple
       hueJump: false,    // on beat: jump global hue
-      hueStep: [20, 60]  // degrees per jump — [min,max], drawn per beat
+      hueStep: [20, 60], // degrees per jump — [min,max], drawn per beat
+      ptDrop: false,     // on beat (Particles mode): Drop at every spawn point
+      ptKick: false,     // on beat (Particles mode): push every particle away from the attractor
+      ptKickStrength: 400 // px/s added by a kick
     },
     // WebMIDI
     midi: {
@@ -5118,12 +5213,16 @@
     ['particles.windOn', false, 'mid'], ['particles.windSpeed', 120, 'lerp', 0, 600],
     ['particles.windGrip', 1.5, 'lerp', 0, 10], ['particles.windScale', 0.5, 'lerp', 0.1, 2],
     ['particles.windEvolve', 0.2, 'lerp', 0, 2],
+    ['particles.collide', false, 'mid'], ['particles.collideBounce', 0.5, 'lerp', 0, 1],
+    ['particles.lifeOn', false, 'mid'], ['particles.lifeStrength', 300, 'lerp', 0, 1500],
+    ['particles.lifeRadius', 80, 'lerp', 10, 300], ['particles.lifeMatrix', defaultLifeMatrix(), 'vec'],
     ['particles.spawnRate', 0, 'lerp', 0, 200], ['particles.spawnSpeed', [60, 160], 'vec'],
     ['particles.spawnSpread', 3, 'lerp'], ['particles.spawnAngle', 0, 'angle'], ['particles.spawnCone', 360, 'lerp'],
     ['particles.dropLaunch', false, 'mid'], ['particles.dropSpeed', [60, 160], 'vec'],
     ['particles.dropAngle', 0, 'angle'], ['particles.dropCone', 360, 'lerp'],
     ['particles.burstCount', 60, 'end', 1, 500, true], ['particles.groups', 3, 'end', 1, 8, true],
-    ['particles.activeGroup', 0, 'end', 0, 7, true], ['particles.scheme', 'rainbow', 'end'],
+    ['particles.groupCycle', false, 'end'], ['particles.colorMode', 'group', 'mid'],
+    ['particles.colorSpeed', 400, 'lerp', 20, 2000], ['particles.activeGroup', 0, 'end', 0, 7, true], ['particles.scheme', 'rainbow', 'end'],
   ].map(([path, def, blend, min, max, int]) => {
     const dot = path.indexOf('.');
     return { path, grp: dot < 0 ? null : path.slice(0, dot), key: path.slice(dot + 1), def, blend, min, max, int };
@@ -5213,6 +5312,15 @@
       if (out.particles && !PARTICLE_MOVE_MODES.includes(out.particles[k] ?? 'off')) out.particles[k] = 'off';
     }
     if (out.particles && !['fixed', 'radial'].includes(out.particles.spawnAim ?? 'fixed')) out.particles.spawnAim = 'fixed';
+    if (out.particles && !PARTICLE_COLOR_MODES.includes(out.particles.colorMode ?? 'group')) out.particles.colorMode = 'group';
+    // Group-force matrix: always 64 numbers in -1..1 (or missing = default)
+    if (out.particles && out.particles.lifeMatrix !== undefined) {
+      const m = out.particles.lifeMatrix;
+      if (!Array.isArray(m)) delete out.particles.lifeMatrix;
+      else out.particles.lifeMatrix = Array.from({ length: 64 }, (_, i) => {
+        const v = Number(m[i]); return isFinite(v) ? clamp(v, -1, 1) : 0;
+      });
+    }
     if (out.polygonType !== undefined && !SCENE_POLYGON_TYPES.includes(out.polygonType)) out.polygonType = 'circle';
     return out;
   }
@@ -7805,6 +7913,7 @@ void main() {
   // S.particles.maxCount, oldest evicted first, same policy as liveRings.
   let liveParticles = [];
   let particleSpawnClock = 0;  // fractional-particle accumulator for continuous spawn
+  let particleGroupNext = 0;   // round-robin colour for S.particles.groupCycle (runtime only)
   let particleEmitNext = 0;    // round-robin index: which spawn point gets the next continuous spawn
   let particleLastMoved = 0;   // most recently dragged spawn point (geo anchor)
   let particleEmitters = [];   // px positions derived from S.particles.emittersNorm
@@ -8115,6 +8224,163 @@ void main() {
       normal = norm({ x: -e.y, y: e.x });
     }
     return { point: hit.point, t: hit.t, normal };
+  }
+
+  // ---- Wall grid: near-wall casts in rooms with many wall segments ----
+  // A particle resting on (or sliding along) a wall can't use the inradius
+  // early-out, and gravity turns its velocity a little every step, so the
+  // hit cache misses too: it cast a full ray every step. In the blob room
+  // that is 720 segments plus a 720-segment nearest-edge search per cast,
+  // and a pile of 300 resting particles cost ~25 ms of physics a frame.
+  // Only walls within this step's reach matter, so the segments are binned
+  // into a grid once per room shape, and a cast tests only the segments in
+  // the cells its short reach covers. The normal comes from the segment that
+  // was hit (no nearest-edge search). Used for polygon rooms with more than
+  // WALL_GRID_MIN_SEGS segments and no analytic arcs.
+  const WALL_GRID_MIN_SEGS = 24;
+  let wallGrid = null;
+  function ensureWallGrid() {
+    const vs = S.vertices;
+    if (wallGrid && wallGrid.verts === vs) return wallGrid;
+    const n = vs.length;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const v of vs) { x0 = Math.min(x0, v.x); y0 = Math.min(y0, v.y); x1 = Math.max(x1, v.x); y1 = Math.max(y1, v.y); }
+    const span = Math.max(x1 - x0, y1 - y0, 1);
+    const cols0 = clamp(Math.round(Math.sqrt(n) * 2), 4, 96);
+    const cell = span / cols0;
+    const cols = Math.floor((x1 - x0) / cell) + 1, rows = Math.floor((y1 - y0) / cell) + 1;
+    const ax = new Float64Array(n), ay = new Float64Array(n), bx = new Float64Array(n), by = new Float64Array(n);
+    const count = new Int32Array(cols * rows + 1);
+    const cellsOf = (i, fn) => {
+      const cx0 = Math.floor((Math.min(ax[i], bx[i]) - x0) / cell), cx1 = Math.floor((Math.max(ax[i], bx[i]) - x0) / cell);
+      const cy0 = Math.floor((Math.min(ay[i], by[i]) - y0) / cell), cy1 = Math.floor((Math.max(ay[i], by[i]) - y0) / cell);
+      for (let cy = Math.max(0, cy0); cy <= Math.min(rows - 1, cy1); cy++)
+        for (let cx = Math.max(0, cx0); cx <= Math.min(cols - 1, cx1); cx++) fn(cy * cols + cx);
+    };
+    for (let i = 0; i < n; i++) {
+      const a = vs[i], b = vs[(i + 1) % n];
+      ax[i] = a.x; ay[i] = a.y; bx[i] = b.x; by[i] = b.y;
+      cellsOf(i, c => count[c + 1]++);
+    }
+    for (let c = 0; c < cols * rows; c++) count[c + 1] += count[c];
+    const segs = new Int32Array(count[cols * rows]), fill = count.slice(0, cols * rows);
+    for (let i = 0; i < n; i++) cellsOf(i, c => { segs[fill[c]++] = i; });
+    wallGrid = { verts: vs, n, x0, y0, cell, cols, rows, start: count, segs, ax, ay, bx, by,
+                 stamp: new Int32Array(n), stampGen: 0 };
+    return wallGrid;
+  }
+  function wallGridUsable() {
+    return !S.isCircle && !S.wallArcs && S.vertices && S.vertices.length > WALL_GRID_MIN_SEGS;
+  }
+  // First wall hit within maxT along unit direction (dx, dy), or null.
+  function wallGridHit(ox, oy, dx, dy, maxT) {
+    const g = ensureWallGrid();
+    const ex = ox + dx * maxT, ey = oy + dy * maxT;
+    const cx0 = Math.max(0, Math.floor((Math.min(ox, ex) - g.x0) / g.cell)), cx1 = Math.min(g.cols - 1, Math.floor((Math.max(ox, ex) - g.x0) / g.cell));
+    const cy0 = Math.max(0, Math.floor((Math.min(oy, ey) - g.y0) / g.cell)), cy1 = Math.min(g.rows - 1, Math.floor((Math.max(oy, ey) - g.y0) / g.cell));
+    if (++g.stampGen > 2e9) { g.stamp.fill(0); g.stampGen = 1; }
+    const stamp = g.stampGen;
+    let bestT = maxT, best = -1;
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+      const c = cy * g.cols + cx;
+      for (let k = g.start[c]; k < g.start[c + 1]; k++) {
+        const i = g.segs[k];
+        if (g.stamp[i] === stamp) continue;
+        g.stamp[i] = stamp;
+        // same algebra as raySegIntersection()
+        const vx = g.bx[i] - g.ax[i], vy = g.by[i] - g.ay[i];
+        const denom = dx * vy - dy * vx;
+        if (Math.abs(denom) < 1e-12) continue;
+        const wx = g.ax[i] - ox, wy = g.ay[i] - oy;
+        const t = (wx * vy - wy * vx) / denom;
+        const u = (wx * dy - wy * dx) / denom;
+        if (t > 1e-4 && t <= bestT && u >= 0 && u <= 1) { bestT = t; best = i; }
+      }
+    }
+    if (best < 0) return null;
+    const ex2 = g.bx[best] - g.ax[best], ey2 = g.by[best] - g.ay[best], m = Math.hypot(ex2, ey2) || 1;
+    return { point: { x: ox + dx * bestT, y: oy + dy * bestT }, t: bestT, normal: { x: -ey2 / m, y: ex2 / m } };
+  }
+  // Point-in-room by counting wall crossings of a ray to +x, looking only at
+  // the cells of the point's own row (a crossing at x' > x lies in one of them).
+  function wallGridInside(x, y) {
+    const g = ensureWallGrid();
+    const cy = Math.floor((y - g.y0) / g.cell);
+    if (cy < 0 || cy >= g.rows) return false;
+    const cx0 = Math.max(0, Math.floor((x - g.x0) / g.cell));
+    if (cx0 >= g.cols) return false;
+    if (++g.stampGen > 2e9) { g.stamp.fill(0); g.stampGen = 1; }
+    const stamp = g.stampGen;
+    let inside = false;
+    for (let cx = cx0; cx < g.cols; cx++) {
+      const c = cy * g.cols + cx;
+      for (let k = g.start[c]; k < g.start[c + 1]; k++) {
+        const i = g.segs[k];
+        if (g.stamp[i] === stamp) continue;
+        g.stamp[i] = stamp;
+        const ay = g.ay[i], by = g.by[i];
+        if ((ay > y) !== (by > y) && x < g.ax[i] + (y - ay) * (g.bx[i] - g.ax[i]) / (by - ay)) inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  // Nearest point of the room's outline (S.vertices polyline) within r of
+  // (x, y), searching only the grid cells around it. Returns null if no wall
+  // is that close. Arc rooms use their polyline here, which is what's drawn.
+  const wallNearOut = { qx: 0, qy: 0, d: 0 };
+  function wallGridNearest(x, y, r) {
+    const g = ensureWallGrid();
+    const cx0 = Math.max(0, Math.floor((x - r - g.x0) / g.cell)), cx1 = Math.min(g.cols - 1, Math.floor((x + r - g.x0) / g.cell));
+    const cy0 = Math.max(0, Math.floor((y - r - g.y0) / g.cell)), cy1 = Math.min(g.rows - 1, Math.floor((y + r - g.y0) / g.cell));
+    if (++g.stampGen > 2e9) { g.stamp.fill(0); g.stampGen = 1; }
+    const stamp = g.stampGen;
+    let best = r * r, found = false;
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+      const c = cy * g.cols + cx;
+      for (let k = g.start[c]; k < g.start[c + 1]; k++) {
+        const i = g.segs[k];
+        if (g.stamp[i] === stamp) continue;
+        g.stamp[i] = stamp;
+        const ax = g.ax[i], ay = g.ay[i], ex = g.bx[i] - ax, ey = g.by[i] - ay;
+        const l2 = ex * ex + ey * ey;
+        let t = l2 > 0 ? ((x - ax) * ex + (y - ay) * ey) / l2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const qx = ax + ex * t, qy = ay + ey * t, d2 = (x - qx) * (x - qx) + (y - qy) * (y - qy);
+        if (d2 < best) { best = d2; found = true; wallNearOut.qx = qx; wallNearOut.qy = qy; }
+      }
+    }
+    if (!found) return null;
+    wallNearOut.d = Math.sqrt(best);
+    return wallNearOut;
+  }
+  // Keeps a disc of radius r fully inside the room: pushes it off any wall
+  // it overlaps (or back in from outside) and removes the velocity that
+  // points out through that wall. Only while Collide is on: a crowd pressing
+  // on its outer members is the one thing that pushes particles into walls.
+  // (Without it, a pushed-out particle was put back by constrainToRoom()
+  // with its outward speed intact, and gravity kept adding to it: measured
+  // 2200 px/s on a ball sitting still at the bottom of a circle.)
+  function containParticle(p, r) {
+    let nx, ny, depth;
+    if (S.isCircle) {
+      const c = S.circle, dx = p.x - c.cx, dy = p.y - c.cy, d = Math.hypot(dx, dy);
+      const lim = Math.max(0, c.R - r);
+      if (d <= lim || d < 1e-9) return;
+      nx = -dx / d; ny = -dy / d; depth = d - lim;
+    } else {
+      const inside = wallGridInside(p.x, p.y);
+      const q = wallGridNearest(p.x, p.y, inside ? r : 1e9);
+      if (!q) return;
+      if (q.d < 1e-9) { const cx = roomInCx - p.x, cy = roomInCy - p.y, m = Math.hypot(cx, cy) || 1; nx = cx / m; ny = cy / m; depth = r; }
+      else if (inside) { nx = (p.x - q.qx) / q.d; ny = (p.y - q.qy) / q.d; depth = r - q.d; }
+      else { nx = (q.qx - p.x) / q.d; ny = (q.qy - p.y) / q.d; depth = q.d + r; }
+      if (depth <= 0) return;
+    }
+    p.x += nx * depth; p.y += ny * depth;
+    const vn = p.vx * nx + p.vy * ny;
+    if (vn < 0) { p.vx -= vn * nx; p.vy -= vn * ny; }
+    p.hd = null;
   }
 
   // Where the attractor is this frame, in px. attractNorm null = the room's
@@ -8434,7 +8700,18 @@ void main() {
         if (t > 1e-4) hit = { point: { x: p.hd.px, y: p.hd.py }, t, normal: { x: p.hd.nx, y: p.hd.ny } };
       }
       if (!hit) {
-        hit = particleWallHit(p, dn);
+        if (wallGridUsable()) {
+          // Only walls within this step's reach matter (see ensureWallGrid)
+          hit = wallGridHit(p.x, p.y, dn.x, dn.y, moveDist + radius + 2 * PARTICLE_WALL_EPS);
+          if (!hit && wallGridInside(p.x, p.y)) {
+            p.x += p.vx * remaining;
+            p.y += p.vy * remaining;
+            break;
+          }
+          // (no hit and not inside: the recovery below)
+        } else {
+          hit = particleWallHit(p, dn);
+        }
         if (hit) p.hd = { gen: roomGeomGen, dx: dn.x, dy: dn.y, px: hit.point.x, py: hit.point.y, nx: hit.normal.x, ny: hit.normal.y };
       }
       if (!hit) {
@@ -8474,6 +8751,18 @@ void main() {
         const travel = Math.max(0, contactT);
         remaining -= remaining * (travel / moveDist);
         p.x += dn.x * travel; p.y += dn.y * travel;
+        if (contactT < 0) {
+          // Already overlapping the wall (the size grew, or a crowd of
+          // colliding particles pushed this one in): step straight back out
+          // along the wall's normal, by the overlap. The normal's sign is
+          // arbitrary (see below), so orient it against the travel direction.
+          const dnn = dn.x * hit.normal.x + dn.y * hit.normal.y;
+          const pen = radius - hit.t * Math.abs(dnn);
+          if (pen > 0) {
+            const s = dnn > 0 ? -pen : pen;
+            p.x += hit.normal.x * s; p.y += hit.normal.y * s;
+          }
+        }
         // Restitution damps the component INTO the wall and leaves the
         // component along it alone, instead of scaling the whole velocity.
         // Scaling everything made a grazing skim along a floor lose as much
@@ -8482,8 +8771,8 @@ void main() {
         // identical (a reflection preserves magnitude either way), so the
         // measured energy conservation is unaffected.
         const n = hit.normal;
-        const b = clamp(S.particles.bounciness, 0, 1);
         const vn = p.vx * n.x + p.vy * n.y;
+        const b = S.particles.collide && Math.abs(vn) < COLLIDE_REST_SPEED ? 0 : clamp(S.particles.bounciness, 0, 1);
         p.vx -= (1 + b) * vn * n.x;
         p.vy -= (1 + b) * vn * n.y;
         // Nudge just off the wall along the new direction — same epsilon
@@ -8495,6 +8784,242 @@ void main() {
         p.hd = null; // direction changed — the cached cast no longer applies
       }
     }
+  }
+
+  // ---- Particle ↔ particle: a uniform grid for neighbour search ----
+  // Collisions and the group forces both need "who is near me". The pool is
+  // counting-sorted by grid cell into flat typed arrays (struct-of-arrays:
+  // x, y, vx, vy, group), so each cell's particles are contiguous and the
+  // inner loops touch plain numbers instead of objects. Cell size is at
+  // least the interaction distance, so every partner is in the 3×3 block
+  // around a particle's cell; visiting only the "forward" half of that block
+  // (this cell, then right, down-left, down, down-right) sees each pair once.
+  // The arrays grow and are reused, so a step allocates nothing.
+  // (A closure-per-pair version of the group forces took 85 ms a frame for
+  // 3000 particles; this layout is what makes them usable.)
+  let nbStart = new Int32Array(1), nbOrder = new Int32Array(0), nbCellOf = new Int32Array(0);
+  let nbX = new Float64Array(0), nbY = new Float64Array(0), nbVX = new Float64Array(0), nbVY = new Float64Array(0);
+  let nbG = new Int32Array(0), nbAX = new Float64Array(0), nbAY = new Float64Array(0);
+  let nbCols = 0, nbRows = 0, nbCell = 1;
+  const NB_MAX_CELLS = 1 << 16;
+  function buildNeighbourGrid(minCell) {
+    const ps = liveParticles, n = ps.length;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const p = ps[i];
+      if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x;
+      if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y;
+    }
+    let cell = Math.max(minCell, 1e-3);
+    // Cap the cell count: a tiny cell over a big room would mean clearing
+    // a huge array every step. Bigger cells only cost extra pair tests.
+    while (((x1 - x0) / cell + 1) * ((y1 - y0) / cell + 1) > NB_MAX_CELLS) cell *= 1.5;
+    nbCell = cell;
+    nbCols = Math.floor((x1 - x0) / cell) + 1; nbRows = Math.floor((y1 - y0) / cell) + 1;
+    const cells = nbCols * nbRows;
+    if (nbStart.length < cells + 1) nbStart = new Int32Array(Math.max(cells + 1, nbStart.length * 2));
+    if (nbOrder.length < n) {
+      const m = Math.max(n, nbOrder.length * 2);
+      nbOrder = new Int32Array(m); nbCellOf = new Int32Array(m); nbG = new Int32Array(m);
+      nbX = new Float64Array(m); nbY = new Float64Array(m); nbVX = new Float64Array(m); nbVY = new Float64Array(m);
+      nbAX = new Float64Array(m); nbAY = new Float64Array(m);
+    }
+    nbStart.fill(0, 0, cells + 1);
+    for (let i = 0; i < n; i++) {
+      const p = ps[i];
+      const c = Math.floor((p.y - y0) / cell) * nbCols + Math.floor((p.x - x0) / cell);
+      nbCellOf[i] = c; nbStart[c + 1]++;
+    }
+    for (let c = 0; c < cells; c++) nbStart[c + 1] += nbStart[c];
+    // Stable counting sort: within a cell, pool order. The visiting order,
+    // and so the result, depends only on the pool.
+    for (let i = 0; i < n; i++) nbOrder[nbStart[nbCellOf[i]]++] = i;
+    // nbStart[c] now holds the END of cell c; shift back to starts
+    for (let c = cells; c > 0; c--) nbStart[c] = nbStart[c - 1];
+    nbStart[0] = 0;
+    for (let k = 0; k < n; k++) {
+      const p = ps[nbOrder[k]];
+      nbX[k] = p.x; nbY[k] = p.y; nbVX[k] = p.vx; nbVY[k] = p.vy; nbG[k] = p.group & 7;
+    }
+  }
+  const NB_FWD_X = [1, -1, 0, 1], NB_FWD_Y = [0, 1, 1, 1];
+
+  // Collisions between particles: equal-mass discs of the drawn radius.
+  // Overlap is removed by moving both apart along the line between their
+  // centres (half each), and an approaching pair exchanges the normal part
+  // of its relative velocity with restitution collideBounce. Two particles
+  // at EXACTLY the same point have no line between them and are left alone:
+  // that keeps the "identical particles stay one dot" invariant (see
+  // spawnParticle) true with collisions on.
+  // Relaxation passes per physics step. One pass leaves a pile squashed to
+  // half its diameter (each fix pushes into the next pair); measured in a
+  // 300-ball pile: max overlap 15px with 1 pass, ~1px with 4, 0.3px with 8.
+  let COLLIDE_ITERS = 4;
+  // Contacts slower than this (px/s along the normal) are perfectly
+  // inelastic, for walls too while Collide is on. Without it every ball in
+  // a resting pile kept bouncing on its neighbours a little, so the pile
+  // never stopped boiling (the usual restitution threshold of rigid-body
+  // engines). A few steps of gravity's dv (500 px/s² × 1/120 s ≈ 4 px/s).
+  const COLLIDE_REST_SPEED = 20;
+  let colDx = new Float64Array(0), colDy = new Float64Array(0);  // per-particle push this step (sorted order)
+  function collideParticles(radius) {
+    const ps = liveParticles, n = ps.length;
+    const diam = 2 * radius;
+    if (n < 2 || !(diam > 0)) return 0;
+    // Cells a little bigger than a diameter, so pairs that come into
+    // contact during the relaxation passes below are still neighbours.
+    buildNeighbourGrid(diam * 1.25);
+    const d2max = diam * diam;
+    const e = clamp(S.particles.collideBounce, 0, 1);
+    if (colDx.length < n) { colDx = new Float64Array(n * 2); colDy = new Float64Array(n * 2); }
+    colDx.fill(0, 0, n); colDy.fill(0, 0, n);
+    const X = nbX, Y = nbY, VX = nbVX, VY = nbVY, st = nbStart, cols = nbCols, rows = nbRows;
+    const lim = roomInradius - radius - PARTICLE_WALL_EPS;
+    let contacts = 0;
+    for (let it = 0; it < COLLIDE_ITERS; it++) {
+      for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
+        const c = cy * cols + cx, i0 = st[c], i1 = st[c + 1];
+        if (i0 === i1) continue;
+        for (let q = -1; q < 4; q++) {
+          let j0, j1;
+          if (q < 0) { j0 = i0; j1 = i1; }
+          else {
+            const nx = cx + NB_FWD_X[q], ny = cy + NB_FWD_Y[q];
+            if (nx < 0 || nx >= cols || ny >= rows) continue;
+            j0 = st[ny * cols + nx]; j1 = st[ny * cols + nx + 1];
+            if (j0 === j1) continue;
+          }
+          for (let i = i0; i < i1; i++) {
+            for (let j = q < 0 ? i + 1 : j0; j < j1; j++) {
+              const dx = X[j] - X[i], dy = Y[j] - Y[i];
+              const d2 = dx * dx + dy * dy;
+              if (d2 >= d2max || d2 === 0) continue;
+              const d = Math.sqrt(d2), nx = dx / d, ny = dy / d;
+              const push = (diam - d) * 0.5, px = nx * push, py = ny * push;
+              X[i] -= px; Y[i] -= py; X[j] += px; Y[j] += py;
+              colDx[i] -= px; colDy[i] -= py; colDx[j] += px; colDy[j] += py;
+              const vn = (VX[j] - VX[i]) * nx + (VY[j] - VY[i]) * ny;
+              if (vn < 0) {
+                // Slow contacts don't bounce (see COLLIDE_REST_SPEED)
+                const jn = -(1 + (vn < -COLLIDE_REST_SPEED ? e : 0)) * vn * 0.5;
+                VX[i] -= jn * nx; VY[i] -= jn * ny;
+                VX[j] += jn * nx; VY[j] += jn * ny;
+              }
+              if (it === 0) contacts++;
+            }
+          }
+        }
+      }
+      // Walls are constraints too, solved in the same passes: pushing a
+      // crowd apart presses its outer members into the wall, and pushing
+      // them back out presses them into the crowd again. Only particles that
+      // can reach a wall (the early-out bound of advanceParticle) are checked.
+      for (let k = 0; k < n; k++) {
+        if (Math.hypot(X[k] - roomInCx, Y[k] - roomInCy) < lim) continue;
+        const p = ps[nbOrder[k]];
+        p.x = X[k]; p.y = Y[k]; p.vx = VX[k]; p.vy = VY[k];
+        containParticle(p, radius);
+        colDx[k] += p.x - X[k]; colDy[k] += p.y - Y[k];
+        X[k] = p.x; Y[k] = p.y; VX[k] = p.vx; VY[k] = p.vy;
+      }
+    }
+    // A particle the solver had to push is blocked in that direction, so it
+    // can't keep a velocity pointing back against the push. Without this a
+    // ball resting in a pile kept the speed gravity gave it every step (the
+    // pairs only exchange RELATIVE speed, and a whole column falls together)
+    // and sat still with ~50 px/s on its books, ready to fling out the
+    // moment the pile shifted. Never adds speed, only removes it.
+    for (let k = 0; k < n; k++) {
+      const p = ps[nbOrder[k]];
+      const dx = colDx[k], dy = colDy[k];
+      let vx = VX[k], vy = VY[k];
+      if (dx !== 0 || dy !== 0) {
+        const m = Math.hypot(dx, dy), ux = dx / m, uy = dy / m;
+        const vn = vx * ux + vy * uy;
+        if (vn < 0) { vx -= vn * ux; vy -= vn * uy; }
+        p.hd = null;  // moved off its ray: the cached wall cast no longer applies
+      }
+      p.x = X[k]; p.y = Y[k]; p.vx = vx; p.vy = vy;
+    }
+    return contacts;
+  }
+
+  // Group forces ("particle life"). Each pair of colour groups has an
+  // attraction in −1…1, lifeMatrix[8·a + b] = how group a feels group b.
+  // The matrix need not be symmetric — a chases b while b flees a — and
+  // that asymmetry is where the creature-like behaviour comes from.
+  // Force profile over distance r / lifeRadius: inside LIFE_CORE everyone
+  // pushes everyone apart (so clusters have a size instead of collapsing
+  // to a point), beyond it a tent that peaks halfway out at the matrix
+  // value and is 0 at the reach. Pure function of positions: identical
+  // particles (r = 0) feel nothing from each other, so it adds no
+  // per-particle randomness.
+  const LIFE_CORE = 0.3;
+  const PARTICLE_COLOR_MODES = ['group', 'speed', 'direction'];
+  function lifeForce(r, a) {
+    if (r < LIFE_CORE) return r / LIFE_CORE - 1;
+    if (r < 1) return a * (1 - Math.abs(2 * r - 1 - LIFE_CORE) / (1 - LIFE_CORE));
+    return 0;
+  }
+  const lifeM = new Float64Array(64);
+  function applyLifeForces(dt) {
+    const P = S.particles, ps = liveParticles, n = ps.length;
+    const R = Math.max(4, P.lifeRadius), k = P.lifeStrength;
+    if (n < 2 || !k) return;
+    for (let i = 0; i < 64; i++) lifeM[i] = +P.lifeMatrix[i] || 0;
+    buildNeighbourGrid(R);
+    const X = nbX, Y = nbY, G = nbG, AX = nbAX, AY = nbAY, st = nbStart, cols = nbCols, rows = nbRows;
+    AX.fill(0, 0, n); AY.fill(0, 0, n);
+    const R2 = R * R, invR = 1 / R, core = LIFE_CORE, invCore = 1 / LIFE_CORE, tent = 1 / (1 - LIFE_CORE);
+    for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
+      const c = cy * cols + cx, i0 = st[c], i1 = st[c + 1];
+      if (i0 === i1) continue;
+      for (let q = -1; q < 4; q++) {
+        let j0, j1;
+        if (q < 0) { j0 = i0; j1 = i1; }
+        else {
+          const nx = cx + NB_FWD_X[q], ny = cy + NB_FWD_Y[q];
+          if (nx < 0 || nx >= cols || ny >= rows) continue;
+          j0 = st[ny * cols + nx]; j1 = st[ny * cols + nx + 1];
+          if (j0 === j1) continue;
+        }
+        for (let i = i0; i < i1; i++) {
+          const xi = X[i], yi = Y[i], gi8 = G[i] * 8, gi = G[i];
+          let axi = 0, ayi = 0;
+          for (let j = q < 0 ? i + 1 : j0; j < j1; j++) {
+            const dx = X[j] - xi, dy = Y[j] - yi;
+            const d2 = dx * dx + dy * dy;
+            if (d2 >= R2 || d2 === 0) continue;
+            const d = Math.sqrt(d2), r = d * invR, ux = dx / d, uy = dy / d;
+            // lifeForce() inlined, for both directions
+            let fa, fb;
+            if (r < core) { fa = fb = r * invCore - 1; }
+            else {
+              const w = 1 - Math.abs(2 * r - 1 - core) * tent;
+              fa = lifeM[gi8 + G[j]] * w; fb = lifeM[G[j] * 8 + gi] * w;
+            }
+            axi += ux * fa; ayi += uy * fa;      // on i, toward j
+            AX[j] -= ux * fb; AY[j] -= uy * fb;  // on j, toward i
+          }
+          AX[i] += axi; AY[i] += ayi;
+        }
+      }
+    }
+    const kd = k * dt;
+    for (let q = 0; q < n; q++) { const p = ps[nbOrder[q]]; p.vx += AX[q] * kd; p.vy += AY[q] * kd; }
+  }
+
+  // Default group forces: a ring of chases (each group drawn to the next,
+  // shy of the one before) with mild self-attraction, so turning Life on
+  // with untouched settings shows something alive straight away.
+  function defaultLifeMatrix() {
+    const m = new Array(64).fill(0);
+    for (let a = 0; a < 8; a++) {
+      m[a * 8 + a] = 0.5;
+      m[a * 8 + ((a + 1) % 8)] = 0.6;
+      m[a * 8 + ((a + 7) % 8)] = -0.4;
+    }
+    return m;
   }
 
   // Every difference between two particles born from the same spawn point
@@ -8523,9 +9048,9 @@ void main() {
     liveParticles.push({
       x: x + Math.cos(ja) * jr, y: y + Math.sin(ja) * jr,
       vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
-      group: group ?? P.activeGroup,
+      group: group ?? (P.groupCycle ? (particleGroupNext++ % Math.max(1, P.groups)) : P.activeGroup),
       // all fields up front, so every particle has the same object shape
-      ox: undefined, oy: undefined, age: 0, hd: null
+      ox: undefined, oy: undefined, age: 0, hd: null, held: false, hox: 0, hoy: 0
     });
   }
 
@@ -8549,6 +9074,66 @@ void main() {
       : DROP_AT_REST;
     for (let i = 0; i < P.burstCount; i++) spawnParticle(x, y, undefined, launch);
     trimLiveParticles();
+  }
+
+  // A drop at every spawn point, like the field's ripple button (the Drop
+  // button, and the beat action)
+  function dropAtSpawnPoints() {
+    updateParticleEmitters();
+    particleEmitters.forEach((src, i) => dropParticleBurst(src.x, src.y, particleEmitterAim[i]));
+  }
+  // Grab and throw. A click in the room drops a batch; if the pointer then
+  // moves more than PARTICLE_HOLD_SLOP px before it is released, the batch
+  // is picked up: each particle keeps its offset from the pointer and moves
+  // with it (no gravity, no walls of its own), and on release it is thrown
+  // with the pointer's velocity. A plain click is unchanged: the batch has
+  // been falling (or launching) normally all along.
+  // The pointer's velocity is smoothed over ~40 ms; a pointer that stopped
+  // before letting go throws at the speed it had decayed to.
+  const PARTICLE_HOLD_SLOP = 6;
+  const PARTICLE_THROW_MAX = 3000;  // px/s
+  let particleHold = null;
+  function movePointerHold(x, y, tMs) {
+    const h = particleHold;
+    const dt = Math.max(1e-3, (tMs - h.t) / 1000);
+    const k = 1 - Math.exp(-dt / 0.04);
+    h.vx += ((x - h.x) / dt - h.vx) * k; h.vy += ((y - h.y) / dt - h.vy) * k;
+    h.x = x; h.y = y; h.t = tMs;
+    if (!h.active && Math.hypot(x - h.x0, y - h.y0) > PARTICLE_HOLD_SLOP) {
+      h.active = true;
+      for (const p of h.list) { p.held = true; p.hox = p.x - x; p.hoy = p.y - y; }
+    }
+  }
+  // Called once per physics step for a held particle instead of advancing it
+  function holdParticle(p) {
+    const h = particleHold;
+    const q = constrainToRoom({ x: h.x + p.hox, y: h.y + p.hoy });
+    p.x = q.x; p.y = q.y;
+    p.vx = h.vx; p.vy = h.vy;
+    p.hd = null;
+  }
+  function releaseParticleHold(tMs) {
+    const h = particleHold;
+    particleHold = null;
+    if (!h || !h.active) return;
+    // velocity decays the longer the pointer has been still before release
+    const still = Math.max(0, (tMs - h.t) / 1000);
+    const f = Math.exp(-still / 0.04);
+    let vx = h.vx * f, vy = h.vy * f;
+    const sp = Math.hypot(vx, vy);
+    if (sp > PARTICLE_THROW_MAX) { vx *= PARTICLE_THROW_MAX / sp; vy *= PARTICLE_THROW_MAX / sp; }
+    for (const p of h.list) { p.held = false; p.vx = vx; p.vy = vy; }
+  }
+
+  // A kick: every particle gets `speed` px/s more, pointing away from the
+  // attractor (the gold ring, wherever its mover has it). One at exactly the
+  // attractor has no "away" and is left alone.
+  function kickParticles(speed) {
+    updateParticleAttractor();
+    for (const p of liveParticles) {
+      const dx = p.x - particleAttractX, dy = p.y - particleAttractY, d = Math.hypot(dx, dy);
+      if (d > 1e-9) { p.vx += dx / d * speed; p.vy += dy / d * speed; p.hd = null; }
+    }
   }
 
   function clearLiveParticles() { liveParticles = []; particleStepAcc = 0; }
@@ -8628,16 +9213,22 @@ void main() {
     // Lifetime: 0 means forever. Every particle ages at the same rate, so
     // this adds no per-particle randomness (see spawnParticle()).
     const life = S.particles.lifetime > 0 ? S.particles.lifetime : 0;
+    if (S.particles.lifeOn) applyLifeForces(dtSec);
     let w = 0;
     for (let i = 0; i < liveParticles.length; i++) {
       const p = liveParticles[i];
       p.ox = p.x; p.oy = p.y;  // start of this step, for the draw's interpolation
-      advanceParticle(p, dtSec);
+      if (p.held && particleHold) holdParticle(p); else advanceParticle(p, dtSec);
       p.age = (p.age || 0) + dtSec;
       if (life && p.age >= life - 1e-9) continue;  // (120 × 1/120 sums to just under 1)
       liveParticles[w++] = p;
     }
     liveParticles.length = w;
+    if (S.particles.collide) {
+      const inR = ensureRoomInradius();
+      const r = Math.min(Math.max(0, S.particles.size), inR * 0.9);
+      collideParticles(r);
+    }
   }
 
   // 0..1 brightness from age: full until the last `fade` seconds of the
@@ -9588,6 +10179,39 @@ void main() {
     return particleColorLUT;
   }
 
+  // Colour by speed: a 64-step ramp through the group colours in order
+  // (slow = the first, top speed = the last). With one group it runs from a
+  // dim version of that colour to the colour itself.
+  const PARTICLE_RAMP_N = 64;
+  let particleRamp = null, particleRampKey = '';
+  function ensureParticleSpeedRamp() {
+    const lut = ensureParticleColorLUT();
+    const key = particleColorLUTKey + '#' + S.particles.groups;
+    if (particleRamp && particleRampKey === key) return particleRamp;
+    particleRampKey = key;
+    const stops = lut.slice(0, Math.max(1, Math.min(lut.length, S.particles.groups)));
+    if (stops.length === 1) stops.unshift(stops[0].map(v => v * 0.25));
+    particleRamp = [];
+    for (let i = 0; i < PARTICLE_RAMP_N; i++) {
+      const f = i / (PARTICLE_RAMP_N - 1) * (stops.length - 1), k = Math.min(stops.length - 2, Math.floor(f)), u = f - k;
+      particleRamp.push([0, 1, 2].map(ch => stops[k][ch] + (stops[k + 1][ch] - stops[k][ch]) * u));
+    }
+    return particleRamp;
+  }
+  // Colour by direction: the hue wheel at the first group's saturation and
+  // lightness, with the global colour offsets applied.
+  let particleHueLUT = null, particleHueKey = '';
+  function ensureParticleHueLUT() {
+    const c0 = S.particles.palette[0] || { h: 0, s: 80, l: 55 };
+    const key = c0.s + ',' + c0.l + '#' + S.hueOffset + ',' + S.satOffset + ',' + S.lightOffset;
+    if (particleHueLUT && particleHueKey === key) return particleHueLUT;
+    particleHueKey = key;
+    particleHueLUT = [];
+    for (let h = 0; h < 360; h++) particleHueLUT.push(hslToRgb(((h + S.hueOffset) % 360 + 360) % 360,
+      clamp(Math.max(c0.s, 60) + S.satOffset, 0, 100), clamp(c0.l + S.lightOffset, 0, 100)));
+    return particleHueLUT;
+  }
+
   function renderParticlesGL(timeSec) {
     const P = S.particles;
     const size = Math.max(0.1, P.size);
@@ -9618,8 +10242,19 @@ void main() {
     particleVertReserve(liveParticles.length * 6);
     // Drawn between the last two fixed physics steps (see PARTICLE_DT).
     const ia = particleStepAlpha();
+    const mode = P.colorMode;
+    const ramp = mode === 'speed' ? ensureParticleSpeedRamp() : null;
+    const hues = mode === 'direction' ? ensureParticleHueLUT() : null;
+    const invTop = 1 / Math.max(1, P.colorSpeed);
     for (const p of liveParticles) {
-      const c = lut[p.group % lut.length];
+      let c;
+      if (ramp) {
+        const t = Math.min(1, Math.hypot(p.vx, p.vy) * invTop);
+        c = ramp[Math.round(t * (PARTICLE_RAMP_N - 1))];
+      } else if (hues) {
+        const a = Math.atan2(p.vy, p.vx);  // -pi..pi
+        c = hues[Math.round((a / (2 * Math.PI) + 0.5) * 359) % 360];
+      } else c = lut[p.group % lut.length];
       const ox = p.ox === undefined ? p.x : p.ox, oy = p.oy === undefined ? p.y : p.oy;
       particleVertBuf[particleVertCount++] = ox + (p.x - ox) * ia;
       particleVertBuf[particleVertCount++] = oy + (p.y - oy) * ia;
@@ -10696,10 +11331,21 @@ void main() {
       // ripple, just spawning particles instead of a ripple impulse.
       const p = constrainToRoom({ x, y });
       dropParticleBurst(p.x, p.y);
+      // Keep hold of this drop: dragging carries it, releasing throws it
+      // (see particleHold). The new particles are the pool's newest.
+      const got = Math.min(S.particles.burstCount, liveParticles.length);
+      particleHold = { pid: e.pointerId, list: liveParticles.slice(liveParticles.length - got),
+                       x0: x, y0: y, x, y, vx: 0, vy: 0, t: e.timeStamp, active: false };
+      try { ovCanvas.setPointerCapture(e.pointerId); } catch (err) {}
     }
   });
 
   ovCanvas.addEventListener('pointermove', (e) => {
+    if (particleHold && particleHold.pid === e.pointerId) {
+      const r = ovCanvas.getBoundingClientRect();
+      movePointerHold(e.clientX - r.left, e.clientY - r.top, e.timeStamp);
+      return;
+    }
     if (S.draggingIdx < 0 && S.ringDraggingIdx < 0 && S.fieldDraggingIdx < 0 && S.particleDraggingIdx < 0 && !S.attractDragging) return;
     const r = ovCanvas.getBoundingClientRect();
     const newX = e.clientX - r.left, newY = e.clientY - r.top;
@@ -10747,7 +11393,8 @@ void main() {
   });
 
   // Use window to catch pointer release anywhere (fixes sticky dragging)
-  window.addEventListener('pointerup', () => {
+  window.addEventListener('pointerup', (e) => {
+    if (particleHold && particleHold.pid === e.pointerId) releaseParticleHold(e.timeStamp);
     const wasDragging = S.draggingIdx >= 0 || S.ringDraggingIdx >= 0 || S.fieldDraggingIdx >= 0 || S.particleDraggingIdx >= 0 || S.attractDragging;
     S.draggingIdx = -1;
     S.ringDraggingIdx = -1;
@@ -10756,7 +11403,8 @@ void main() {
     S.attractDragging = false;
     if (wasDragging) requestAutosave();
   });
-  window.addEventListener('pointercancel', () => {
+  window.addEventListener('pointercancel', (e) => {
+    if (particleHold && particleHold.pid === e.pointerId) releaseParticleHold(e.timeStamp);
     S.draggingIdx = -1;
     S.ringDraggingIdx = -1;
     S.fieldDraggingIdx = -1;
@@ -11233,7 +11881,7 @@ void main() {
       particles: JSON.parse(JSON.stringify(S.particles)),
       // Performance rig config (modulation matrix + beat actions)
       modRoutes: S.modRoutes,
-      beat: { enabled: S.beat.enabled, sensitivity: S.beat.sensitivity, decay: S.beat.decay, ripple: S.beat.ripple, hueJump: S.beat.hueJump, hueStep: S.beat.hueStep }
+      beat: { enabled: S.beat.enabled, sensitivity: S.beat.sensitivity, decay: S.beat.decay, ripple: S.beat.ripple, hueJump: S.beat.hueJump, hueStep: S.beat.hueStep, ptDrop: S.beat.ptDrop, ptKick: S.beat.ptKick, ptKickStrength: S.beat.ptKickStrength }
     };
   }
 
@@ -11254,6 +11902,7 @@ void main() {
       S.beat.ripple = !!P.beat.ripple;
       S.beat.hueJump = !!P.beat.hueJump;
       S.beat.hueStep = normRange(P.beat.hueStep, [20, 60]);
+      readBeatParticleActions(P.beat);
       syncBeatUI();
     }
     if (P.modRoutes || P.beat) saveModConfig();
@@ -11796,6 +12445,83 @@ void main() {
     () => S.particles.spawnSpeed, r => S.particles.spawnSpeed = r, v => Math.round(v));
   const particlesLaunchToggleEl = _el('particlesLaunchToggle'), particlesLaunchRowEl = _el('particlesLaunchRow');
   const particlesWindToggleEl = _el('particlesWindToggle'), particlesWindRowEl = _el('particlesWindRow');
+  const particlesCollideToggleEl = _el('particlesCollideToggle'), particlesCollideRowEl = _el('particlesCollideRow');
+  const particlesLifeToggleEl = _el('particlesLifeToggle'), particlesLifeRowEl = _el('particlesLifeRow');
+  const particlesLifeMatrixEl = _el('particlesLifeMatrix');
+  const particlesGroupCycleEl = _el('particlesGroupCycleToggle');
+  const particlesColorModeEl = _el('particlesColorMode');
+
+  // The group-force grid: one row per colour group (the one feeling the
+  // force), one column per group it feels. Green pulls, red pushes, the
+  // stronger the more opaque. Click steps through -1, -0.5, 0, 0.5, 1;
+  // dragging up or down sets any value in between. Each change ends with a
+  // bubbling 'change' so autosave and undo see it (see the delegated
+  // listener on .panel).
+  const LIFE_STEPS = [-1, -0.5, 0, 0.5, 1];
+  function lifeCellStyle(cell, v) {
+    const a = Math.min(1, Math.abs(v));
+    cell.style.background = v > 0 ? `rgba(70, 210, 120, ${0.12 + 0.78 * a})`
+      : v < 0 ? `rgba(235, 75, 75, ${0.12 + 0.78 * a})` : 'rgba(255, 255, 255, 0.06)';
+    cell.title = (v > 0 ? '+' : '') + v.toFixed(2);
+    cell.setAttribute('aria-label', cell.dataset.label + ' ' + cell.title);
+  }
+  function rebuildLifeMatrix() {
+    const el = particlesLifeMatrixEl;
+    if (!el) return;
+    const n = clamp(S.particles.groups | 0, 1, 8), M = S.particles.lifeMatrix;
+    el.innerHTML = '';
+    el.style.gridTemplateColumns = `18px repeat(${n}, 26px)`;
+    const dot = (i) => {
+      const d = document.createElement('span');
+      d.className = 'life-dot';
+      const c = S.particles.palette[i] || { h: 0, s: 0, l: 100 };
+      d.style.background = `hsl(${c.h}, ${c.s}%, ${c.l}%)`;
+      return d;
+    };
+    el.appendChild(document.createElement('span'));
+    for (let b = 0; b < n; b++) el.appendChild(dot(b));
+    for (let a = 0; a < n; a++) {
+      el.appendChild(dot(a));
+      for (let b = 0; b < n; b++) {
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'life-cell';
+        cell.dataset.label = `Group ${a + 1} → ${b + 1}`;
+        const idx = a * 8 + b;
+        lifeCellStyle(cell, M[idx] || 0);
+        let y0 = 0, v0 = 0, dragged = false, pid = null;
+        cell.addEventListener('pointerdown', (e) => {
+          pid = e.pointerId; y0 = e.clientY; v0 = S.particles.lifeMatrix[idx] || 0; dragged = false;
+          try { cell.setPointerCapture(pid); } catch (err) {}
+          e.preventDefault();
+        });
+        cell.addEventListener('pointermove', (e) => {
+          if (pid !== e.pointerId) return;
+          const dy = y0 - e.clientY;
+          if (!dragged && Math.abs(dy) < 4) return;
+          dragged = true;
+          const v = clamp(Math.round((v0 + dy / 80) * 20) / 20, -1, 1);
+          S.particles.lifeMatrix[idx] = v;
+          lifeCellStyle(cell, v);
+        });
+        const end = (e) => {
+          if (pid !== e.pointerId) return;
+          pid = null;
+          if (dragged) cell.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        cell.addEventListener('pointerup', end);
+        cell.addEventListener('pointercancel', end);
+        cell.addEventListener('click', () => {
+          if (dragged) { dragged = false; return; }
+          const v = S.particles.lifeMatrix[idx] || 0;
+          const next = LIFE_STEPS.find(s => s > v + 1e-9);
+          S.particles.lifeMatrix[idx] = next === undefined ? LIFE_STEPS[0] : next;
+          lifeCellStyle(cell, S.particles.lifeMatrix[idx]);
+        });
+        el.appendChild(cell);
+      }
+    }
+  }
   const particlesDropAngleEl = _el('particlesDropAngle'), particlesDropAngleNumEl = _el('particlesDropAngleNum');
   const particlesDropConeEl = _el('particlesDropCone'), particlesDropConeNumEl = _el('particlesDropConeNum');
   const particlesDropSpeedDR = makeDualRange('particlesDropSpeedSlot', 0, 500, 5,
@@ -11818,6 +12544,10 @@ void main() {
     ['particlesWindGrip', 'windGrip', 0, 10],
     ['particlesWindScale', 'windScale', 0.1, 2],
     ['particlesWindEvolve', 'windEvolve', 0, 2],
+    ['particlesCollideBounce', 'collideBounce', 0, 1],
+    ['particlesLifeStrength', 'lifeStrength', 0, 1500],
+    ['particlesLifeRadius', 'lifeRadius', 10, 300],
+    ['particlesColorSpeed', 'colorSpeed', 20, 2000],
   ].map(([id, key, min, max, int]) => ({ key, min, max, int, el: _el(id), num: _el(id + 'Num') }));
   for (const pr of PARTICLE_PAIRS) {
     const set = (from, to) => {
@@ -11949,6 +12679,16 @@ void main() {
     particlesWindToggleEl.textContent = S.particles.windOn ? 'On' : 'Off';
     particlesWindToggleEl.style.borderColor = S.particles.windOn ? 'var(--accent)' : '';
     particlesWindRowEl.style.display = S.particles.windOn ? '' : 'none';
+    particlesColorModeEl.value = S.particles.colorMode;
+    for (const el of [_el('lblParticlesColorSpeed'), _el('particlesColorSpeedRow')]) el.classList.toggle('ctrl-disabled', S.particles.colorMode !== 'speed');
+    particlesGroupCycleEl.textContent = S.particles.groupCycle ? 'On' : 'Off';
+    particlesGroupCycleEl.style.borderColor = S.particles.groupCycle ? 'var(--accent)' : '';
+    for (const [btn, row, on] of [[particlesCollideToggleEl, particlesCollideRowEl, S.particles.collide],
+                                  [particlesLifeToggleEl, particlesLifeRowEl, S.particles.lifeOn]]) {
+      btn.textContent = on ? 'On' : 'Off';
+      btn.style.borderColor = on ? 'var(--accent)' : '';
+      row.style.display = on ? '' : 'none';
+    }
     particlesDropAngleEl.value = particlesDropAngleNumEl.value = S.particles.dropAngle;
     particlesDropConeEl.value = particlesDropConeNumEl.value = S.particles.dropCone;
     particlesDropSpeedDR.sync();
@@ -11956,6 +12696,7 @@ void main() {
     syncParticleFormationUI();
     ensureParticlePaletteSize(S.particles.groups);
     rebuildParticleGroupSwatches();
+    rebuildLifeMatrix();
   }
 
   _on(particlesToggleBtn, 'click', () => {
@@ -11996,27 +12737,39 @@ void main() {
   _on(particlesSpawnConeNumEl, 'input', () => { S.particles.spawnCone = clamp(parseFloat(particlesSpawnConeNumEl.value) || 0, 0, 360); particlesSpawnConeEl.value = S.particles.spawnCone; });
   _on(particlesLaunchToggleEl, 'click', () => { S.particles.dropLaunch = !S.particles.dropLaunch; syncParticlesUI(); });
   _on(particlesWindToggleEl, 'click', () => { S.particles.windOn = !S.particles.windOn; syncParticlesUI(); });
+  _on(particlesColorModeEl, 'change', () => {
+    S.particles.colorMode = PARTICLE_COLOR_MODES.includes(particlesColorModeEl.value) ? particlesColorModeEl.value : 'group';
+    syncParticlesUI();
+  });
+  _on(particlesGroupCycleEl, 'click', () => { S.particles.groupCycle = !S.particles.groupCycle; syncParticlesUI(); });
+  _on(particlesCollideToggleEl, 'click', () => { S.particles.collide = !S.particles.collide; syncParticlesUI(); });
+  _on(particlesLifeToggleEl, 'click', () => { S.particles.lifeOn = !S.particles.lifeOn; syncParticlesUI(); });
+  _on(_el('particlesLifeRandomBtn'), 'click', () => {
+    // Random but "playable": mostly mild values, a few strong ones
+    S.particles.lifeMatrix = Array.from({ length: 64 }, () => Math.round((rand() * 2 - 1) * 20) / 20);
+    rebuildLifeMatrix();
+  });
+  _on(_el('particlesLifeDefaultBtn'), 'click', () => { S.particles.lifeMatrix = defaultLifeMatrix(); rebuildLifeMatrix(); });
+  _on(_el('particlesLifeClearBtn'), 'click', () => { S.particles.lifeMatrix = new Array(64).fill(0); rebuildLifeMatrix(); });
   _on(particlesDropAngleEl, 'input', () => { S.particles.dropAngle = parseFloat(particlesDropAngleEl.value) || 0; particlesDropAngleNumEl.value = S.particles.dropAngle; });
   _on(particlesDropAngleNumEl, 'input', () => { S.particles.dropAngle = clamp(parseFloat(particlesDropAngleNumEl.value) || 0, 0, 360); particlesDropAngleEl.value = S.particles.dropAngle; });
   _on(particlesDropConeEl, 'input', () => { S.particles.dropCone = clamp(parseFloat(particlesDropConeEl.value) || 0, 0, 360); particlesDropConeNumEl.value = S.particles.dropCone; });
   _on(particlesDropConeNumEl, 'input', () => { S.particles.dropCone = clamp(parseFloat(particlesDropConeNumEl.value) || 0, 0, 360); particlesDropConeEl.value = S.particles.dropCone; });
   _on(particlesGroupsEl, 'input', () => {
     S.particles.groups = parseInt(particlesGroupsEl.value) || 1; particlesGroupsNumEl.value = S.particles.groups;
-    ensureParticlePaletteSize(S.particles.groups); rebuildParticleGroupSwatches();
+    ensureParticlePaletteSize(S.particles.groups); rebuildParticleGroupSwatches(); rebuildLifeMatrix();
   });
   _on(particlesGroupsNumEl, 'input', () => {
     S.particles.groups = clamp(parseInt(particlesGroupsNumEl.value) || 1, 1, 8); particlesGroupsEl.value = S.particles.groups;
-    ensureParticlePaletteSize(S.particles.groups); rebuildParticleGroupSwatches();
+    ensureParticlePaletteSize(S.particles.groups); rebuildParticleGroupSwatches(); rebuildLifeMatrix();
   });
   _on(particlesSchemeEl, 'change', () => {
     S.particles.scheme = particlesSchemeEl.value;
     S.particles.palette = generatePalette(S.particles.scheme, S.particles.groups);
-    rebuildParticleGroupSwatches();
+    rebuildParticleGroupSwatches(); rebuildLifeMatrix();
   });
   _on(particlesDropBtn, 'click', () => {
-    // A drop at every spawn point, like the field's ripple button
-    updateParticleEmitters();
-    particleEmitters.forEach((src, i) => dropParticleBurst(src.x, src.y, particleEmitterAim[i]));
+    dropAtSpawnPoints();
   });
   _on(particlesClearBtn, 'click', () => { clearLiveParticles(); });
 
@@ -12108,6 +12861,11 @@ void main() {
     beatToggleBtn.style.borderColor = S.beat.enabled ? 'var(--accent)' : '';
     beatRippleToggleBtn.textContent = S.beat.ripple ? 'On' : 'Off';
     beatHueToggleBtn.textContent = S.beat.hueJump ? 'On' : 'Off';
+    for (const [b, on] of [[_el('beatPtDropToggle'), S.beat.ptDrop], [_el('beatPtKickToggle'), S.beat.ptKick]]) {
+      b.textContent = on ? 'On' : 'Off';
+      b.style.borderColor = on ? 'var(--accent)' : '';
+    }
+    _el('beatPtKickStrength').value = _el('beatPtKickStrengthNum').value = S.beat.ptKickStrength;
     beatSensEl.value = beatSensNumEl.value = S.beat.sensitivity;
     beatDecayEl.value = S.beat.decay;
     beatHueDR.sync();
@@ -12128,6 +12886,12 @@ void main() {
     syncBeatUI(); saveModConfig();
   });
   _on(beatHueToggleBtn, 'click', () => { S.beat.hueJump = !S.beat.hueJump; syncBeatUI(); saveModConfig(); });
+  const beatPtDropBtn = _el('beatPtDropToggle'), beatPtKickBtn = _el('beatPtKickToggle');
+  const beatPtKickEl = _el('beatPtKickStrength'), beatPtKickNumEl = _el('beatPtKickStrengthNum');
+  _on(beatPtDropBtn, 'click', () => { S.beat.ptDrop = !S.beat.ptDrop; syncBeatUI(); saveModConfig(); });
+  _on(beatPtKickBtn, 'click', () => { S.beat.ptKick = !S.beat.ptKick; syncBeatUI(); saveModConfig(); });
+  _on(beatPtKickEl, 'input', () => { S.beat.ptKickStrength = clamp(parseFloat(beatPtKickEl.value) || 0, 0, 1500); beatPtKickNumEl.value = S.beat.ptKickStrength; saveModConfig(); });
+  _on(beatPtKickNumEl, 'input', () => { S.beat.ptKickStrength = clamp(parseFloat(beatPtKickNumEl.value) || 0, 0, 1500); beatPtKickEl.value = S.beat.ptKickStrength; saveModConfig(); });
   const beatHueDR = makeDualRange('beatHueStepSlot', 5, 180, 5,
     () => S.beat.hueStep, r => { S.beat.hueStep = r; saveModConfig(); }, v => (+v).toFixed(0));
 
@@ -12505,6 +13269,16 @@ void main() {
     const B = S.beat;
     if (B.ripple) spawnRippleAtCenter();
     if (B.hueJump) S.hueOffset = (S.hueOffset + randIn(B.hueStep)) % 360;
+    if (S.particles.enabled) {
+      if (B.ptDrop) dropAtSpawnPoints();
+      if (B.ptKick) kickParticles(B.ptKickStrength);
+    }
+  }
+  function readBeatParticleActions(b) {
+    S.beat.ptDrop = !!b.ptDrop;
+    S.beat.ptKick = !!b.ptKick;
+    const k = Number(b.ptKickStrength);
+    S.beat.ptKickStrength = isFinite(k) ? clamp(k, 0, 1500) : 400;
   }
 
   // ---- Parameter Registry ----
@@ -12575,7 +13349,11 @@ void main() {
     ptWindSpeed: { label: 'Particle wind speed', get: () => S.particles.windSpeed, set: v => S.particles.windSpeed = v, min: 0, max: () => 600, range: () => 300 },
     ptWindGrip: { label: 'Particle wind grip', get: () => S.particles.windGrip, set: v => S.particles.windGrip = v, min: 0, max: () => 10, range: () => 4 },
     ptWindScale: { label: 'Particle wind swirl size', get: () => S.particles.windScale, set: v => S.particles.windScale = v, min: 0.1, max: () => 2, range: () => 0.5 },
-    ptWindEvolve: { label: 'Particle wind change', get: () => S.particles.windEvolve, set: v => S.particles.windEvolve = v, min: 0, max: () => 2, range: () => 1 }
+    ptWindEvolve: { label: 'Particle wind change', get: () => S.particles.windEvolve, set: v => S.particles.windEvolve = v, min: 0, max: () => 2, range: () => 1 },
+    ptCollideBounce: { label: 'Particle collision bounce', get: () => S.particles.collideBounce, set: v => S.particles.collideBounce = v, min: 0, max: () => 1, range: () => 0.5 },
+    ptLifeStrength: { label: 'Particle group force', get: () => S.particles.lifeStrength, set: v => S.particles.lifeStrength = v, min: 0, max: () => 1500, range: () => 600 },
+    ptColorSpeed: { label: 'Particle colour top speed', get: () => S.particles.colorSpeed, set: v => S.particles.colorSpeed = v, min: 20, max: () => 2000, range: () => 600 },
+    ptLifeRadius: { label: 'Particle group reach', get: () => S.particles.lifeRadius, set: v => S.particles.lifeRadius = v, min: 10, max: () => 300, range: () => 120 }
   };
 
   const MOD_SOURCES = {
@@ -12649,7 +13427,10 @@ void main() {
           decay: S.beat.decay,
           ripple: S.beat.ripple,
           hueJump: S.beat.hueJump,
-          hueStep: S.beat.hueStep
+          hueStep: S.beat.hueStep,
+          ptDrop: S.beat.ptDrop,
+          ptKick: S.beat.ptKick,
+          ptKickStrength: S.beat.ptKickStrength
         },
         midiNoteBeat: S.midi.noteBeat,
         // Input calibration belongs with the rig, not with a visual scene —
@@ -12686,6 +13467,7 @@ void main() {
         S.beat.ripple = !!cfg.beat.ripple;
         S.beat.hueJump = !!cfg.beat.hueJump;
         S.beat.hueStep = normRange(cfg.beat.hueStep, [20, 60]);
+        readBeatParticleActions(cfg.beat);
       }
       S.midi.noteBeat = !!cfg.midiNoteBeat;
       if (cfg.audio) {
@@ -14686,6 +15468,22 @@ void main() {
       particlesWindScale: "Swirl size",
       particlesWindEvolve: "Change",
       hintParticlesWind: "Wind is swirling air that carries the particles along. Grip is how quickly they pick up its speed; high grip makes them follow the swirls like smoke. Change is how fast the pattern shifts; 0 freezes it.",
+      particlesGroupCycle: "Mix colours",
+      particlesColorBy: "Colour by",
+      particlesColorGroup: "Group",
+      particlesColorSpeed: "Speed",
+      particlesColorDirection: "Direction",
+      particlesColorSpeedMax: "Top speed",
+      hintParticlesColorBy: "Colour by Speed runs slow particles through the scheme's colours to fast ones, reaching the last colour at Top speed. Direction colours each particle by the way it is heading, round the colour wheel.",
+      particlesCollide: "Collide",
+      particlesCollideBounce: "Collision bounce",
+      particlesLife: "Group forces",
+      particlesLifeStrength: "Force",
+      particlesLifeRadius: "Reach",
+      particlesLifeRandom: "Randomise",
+      particlesLifeDefault: "Chase",
+      hintParticlesCollide: "Collide makes particles bump into each other instead of passing through, so they pile up, stack and push each other around. Collision bounce is how much speed a bump keeps.",
+      hintParticlesLife: "Group forces let the colour groups attract or repel each other, so the swarm forms cells, chains and creatures that chase each other. In the grid each row is a group and each column what it feels toward another group: green pulls, red pushes. Click a cell to step through values or drag it up and down. Rows and columns needn't match: if red chases blue while blue flees red, they keep moving. Works best with several colour groups and some friction.",
       particlesLaunchSpeed: "Launch speed",
       particlesLaunchAngle: "Launch direction",
       particlesLaunchCone: "Launch cone",
@@ -14693,7 +15491,7 @@ void main() {
       particlesBurstCount: 'Drop count',
       particlesDrop: 'Drop',
       particlesClear: 'Clear',
-      hintParticlesSpawn: 'Drag the spawn marker in the room to move it. Click anywhere else in the room to drop particles there: they start at rest and fall, unless Launch is on.',
+      hintParticlesSpawn: 'Drag the spawn marker in the room to move it. Click anywhere else in the room to drop particles there: they start at rest and fall, unless Launch is on. Keep the button down and drag to carry them; let go mid-swing to throw them.',
       particlesGroups: 'Colour groups',
       schemeRainbow: 'Rainbow',
       schemeAnalogous: 'Analogous',
@@ -14705,7 +15503,7 @@ void main() {
       schemeNoir: 'Noir',
       schemePantone: 'Pantone',
       schemeRandom: 'Random',
-      hintParticlesGroups: 'Pick a colour, then Drop or turn on continuous spawn — new particles use whichever group is selected here, so you can build up a pattern one colour at a time.',
+      hintParticlesGroups: 'Pick a colour, then Drop or turn on continuous spawn — new particles use whichever group is selected here, so you can build up a pattern one colour at a time. Mix colours gives new particles every group in turn instead.',
       fieldPulse: 'Pulse',
       fieldWaveform: 'Waveform',
       fieldWfCont: 'Continuous',
@@ -14783,6 +15581,10 @@ void main() {
       envelopeDecay: 'Envelope decay',
       onBeatRipple: 'On beat: ripple',
       onBeatHue: 'On beat: hue jump',
+      onBeatPtDrop: "On beat: drop particles",
+      onBeatPtKick: "On beat: kick particles",
+      beatKickStrength: "Kick strength",
+      hintBeatParticles: "In Particles mode a beat can drop a batch at every spawn point, and kick every particle outward from the gold attractor ring by Kick strength (px/s).",
       hueStepDeg: 'Hue step (°)',
       inputLabel: 'Input',
       statusLabel: 'Status',
@@ -15043,6 +15845,22 @@ void main() {
       particlesWindScale: "Tamaño de remolino",
       particlesWindEvolve: "Cambio",
       hintParticlesWind: "El viento es aire en remolinos que arrastra las partículas. Agarre es lo rápido que toman su velocidad; con mucho agarre siguen los remolinos como humo. Cambio es lo rápido que se transforma el patrón; 0 lo congela.",
+      particlesGroupCycle: "Mezclar colores",
+      particlesColorBy: "Color según",
+      particlesColorGroup: "Grupo",
+      particlesColorSpeed: "Velocidad",
+      particlesColorDirection: "Dirección",
+      particlesColorSpeedMax: "Velocidad máxima",
+      hintParticlesColorBy: "Color según Velocidad recorre los colores del esquema de las partículas lentas a las rápidas, y llega al último color en la Velocidad máxima. Dirección colorea cada partícula según hacia dónde va, recorriendo la rueda de color.",
+      particlesCollide: "Colisiones",
+      particlesCollideBounce: "Rebote entre partículas",
+      particlesLife: "Fuerzas de grupo",
+      particlesLifeStrength: "Fuerza",
+      particlesLifeRadius: "Alcance",
+      particlesLifeRandom: "Aleatorio",
+      particlesLifeDefault: "Persecución",
+      hintParticlesCollide: "Con Colisiones las partículas chocan entre sí en lugar de atravesarse, así que se amontonan, se apilan y se empujan. Rebote entre partículas es cuánta velocidad conserva un choque.",
+      hintParticlesLife: "Las fuerzas de grupo hacen que los grupos de color se atraigan o se repelan, y el enjambre forma células, cadenas y criaturas que se persiguen. En la cuadrícula cada fila es un grupo y cada columna lo que siente hacia otro grupo: verde atrae, rojo repele. Haz clic en una celda para recorrer valores o arrástrala arriba y abajo. Filas y columnas no tienen por qué coincidir: si el rojo persigue al azul y el azul huye del rojo, no paran de moverse. Funciona mejor con varios grupos de color y algo de fricción.",
       particlesLaunchSpeed: "Velocidad de lanzamiento",
       particlesLaunchAngle: "Dirección de lanzamiento",
       particlesLaunchCone: "Cono de lanzamiento",
@@ -15050,7 +15868,7 @@ void main() {
       particlesBurstCount: 'Cantidad al soltar',
       particlesDrop: 'Soltar',
       particlesClear: 'Vaciar',
-      hintParticlesSpawn: 'Arrastra el marcador de origen en la sala para moverlo. Haz clic en cualquier otro punto de la sala para soltar allí partículas: parten en reposo y caen, salvo que Lanzamiento esté activado.',
+      hintParticlesSpawn: 'Arrastra el marcador de origen en la sala para moverlo. Haz clic en cualquier otro punto de la sala para soltar allí partículas: parten en reposo y caen, salvo que Lanzamiento esté activado. Mantén pulsado y arrastra para llevarlas; suelta en pleno movimiento para lanzarlas.',
       particlesGroups: 'Grupos de color',
       schemeRainbow: 'Arcoíris',
       schemeAnalogous: 'Análogo',
@@ -15062,7 +15880,7 @@ void main() {
       schemeNoir: 'Noir',
       schemePantone: 'Pantone',
       schemeRandom: 'Aleatorio',
-      hintParticlesGroups: 'Elige un color y luego pulsa Soltar o activa la generación continua — las nuevas partículas usan el grupo seleccionado aquí, así que puedes construir un patrón un color a la vez.',
+      hintParticlesGroups: 'Elige un color y luego pulsa Soltar o activa la generación continua — las nuevas partículas usan el grupo seleccionado aquí, así que puedes construir un patrón un color a la vez. Mezclar colores da a las nuevas partículas cada grupo por turnos.',
       fieldPulse: 'Pulso',
       fieldWaveform: 'Forma de onda',
       fieldWfCont: 'Continua',
@@ -15140,6 +15958,10 @@ void main() {
       envelopeDecay: 'Caída de envolvente',
       onBeatRipple: 'Al ritmo: onda',
       onBeatHue: 'Al ritmo: salto de tono',
+      onBeatPtDrop: "Al ritmo: soltar partículas",
+      onBeatPtKick: "Al ritmo: impulsar partículas",
+      beatKickStrength: "Fuerza del impulso",
+      hintBeatParticles: "En el modo Partículas, un golpe puede soltar una tanda en cada punto de origen e impulsar todas las partículas hacia fuera desde el anillo dorado del atractor con la Fuerza del impulso (px/s).",
       hueStepDeg: 'Paso de tono (°)',
       inputLabel: 'Entrada',
       statusLabel: 'Estado',
@@ -15400,6 +16222,22 @@ void main() {
       particlesWindScale: "Tamanho do redemoinho",
       particlesWindEvolve: "Mudança",
       hintParticlesWind: "O vento é ar em redemoinhos que arrasta as partículas. Aderência é a rapidez com que ganham a sua velocidade; com muita aderência seguem os redemoinhos como fumo. Mudança é a rapidez com que o padrão se altera; 0 congela-o.",
+      particlesGroupCycle: "Misturar cores",
+      particlesColorBy: "Cor por",
+      particlesColorGroup: "Grupo",
+      particlesColorSpeed: "Velocidade",
+      particlesColorDirection: "Direção",
+      particlesColorSpeedMax: "Velocidade máxima",
+      hintParticlesColorBy: "Cor por Velocidade percorre as cores do esquema das partículas lentas às rápidas, chegando à última cor na Velocidade máxima. Direção colore cada partícula segundo o rumo que leva, ao longo da roda de cores.",
+      particlesCollide: "Colisões",
+      particlesCollideBounce: "Ressalto entre partículas",
+      particlesLife: "Forças de grupo",
+      particlesLifeStrength: "Força",
+      particlesLifeRadius: "Alcance",
+      particlesLifeRandom: "Aleatório",
+      particlesLifeDefault: "Perseguição",
+      hintParticlesCollide: "Com Colisões as partículas chocam umas com as outras em vez de se atravessarem, por isso amontoam-se, empilham-se e empurram-se. Ressalto entre partículas é quanta velocidade um choque conserva.",
+      hintParticlesLife: "As forças de grupo fazem os grupos de cor atrair-se ou repelir-se, e o enxame forma células, cadeias e criaturas que se perseguem. Na grelha cada linha é um grupo e cada coluna o que sente por outro grupo: verde atrai, vermelho repele. Clique numa célula para percorrer valores ou arraste-a para cima e para baixo. Linhas e colunas não têm de coincidir: se o vermelho persegue o azul e o azul foge do vermelho, nunca param. Funciona melhor com vários grupos de cor e algum atrito.",
       particlesLaunchSpeed: "Velocidade de lançamento",
       particlesLaunchAngle: "Direção de lançamento",
       particlesLaunchCone: "Cone de lançamento",
@@ -15407,7 +16245,7 @@ void main() {
       particlesBurstCount: 'Quantidade ao soltar',
       particlesDrop: 'Soltar',
       particlesClear: 'Limpar',
-      hintParticlesSpawn: 'Arraste o marcador de origem na sala para o mover. Clique noutro ponto da sala para soltar ali partículas: começam paradas e caem, a menos que Lançamento esteja ligado.',
+      hintParticlesSpawn: 'Arraste o marcador de origem na sala para o mover. Clique noutro ponto da sala para soltar ali partículas: começam paradas e caem, a menos que Lançamento esteja ligado. Mantenha premido e arraste para as levar; solte a meio do gesto para as atirar.',
       particlesGroups: 'Grupos de cor',
       schemeRainbow: 'Arco-íris',
       schemeAnalogous: 'Análogo',
@@ -15419,7 +16257,7 @@ void main() {
       schemeNoir: 'Noir',
       schemePantone: 'Pantone',
       schemeRandom: 'Aleatório',
-      hintParticlesGroups: 'Escolha uma cor e depois clique em Soltar ou ative a geração contínua — as novas partículas usam o grupo selecionado aqui, para poder construir um padrão uma cor de cada vez.',
+      hintParticlesGroups: 'Escolha uma cor e depois clique em Soltar ou ative a geração contínua — as novas partículas usam o grupo selecionado aqui, para poder construir um padrão uma cor de cada vez. Misturar cores dá às novas partículas cada grupo à vez.',
       fieldPulse: 'Pulso',
       fieldWaveform: 'Forma de onda',
       fieldWfCont: 'Contínua',
@@ -15497,6 +16335,10 @@ void main() {
       envelopeDecay: 'Decaimento do envelope',
       onBeatRipple: 'Na batida: onda',
       onBeatHue: 'Na batida: salto de tom',
+      onBeatPtDrop: "Na batida: soltar partículas",
+      onBeatPtKick: "Na batida: impulsionar partículas",
+      beatKickStrength: "Força do impulso",
+      hintBeatParticles: "No modo Partículas, uma batida pode soltar um lote em cada ponto de origem e empurrar todas as partículas para fora a partir do anel dourado do atrator com a Força do impulso (px/s).",
       hueStepDeg: 'Passo de tom (°)',
       inputLabel: 'Entrada',
       statusLabel: 'Estado',
@@ -15757,6 +16599,22 @@ void main() {
       particlesWindScale: "Taille des tourbillons",
       particlesWindEvolve: "Évolution",
       hintParticlesWind: "Le vent est de l'air en tourbillons qui emporte les particules. L'adhérence est la vitesse à laquelle elles prennent sa vitesse ; forte, elles suivent les tourbillons comme de la fumée. Évolution est la vitesse à laquelle le motif change ; 0 le fige.",
+      particlesGroupCycle: "Mélanger les couleurs",
+      particlesColorBy: "Couleur selon",
+      particlesColorGroup: "Groupe",
+      particlesColorSpeed: "Vitesse",
+      particlesColorDirection: "Direction",
+      particlesColorSpeedMax: "Vitesse max",
+      hintParticlesColorBy: "Couleur selon Vitesse fait passer les particules lentes aux rapides par les couleurs du schéma, jusqu'à la dernière à la Vitesse max. Direction colore chaque particule selon la direction qu'elle suit, sur le cercle chromatique.",
+      particlesCollide: "Collisions",
+      particlesCollideBounce: "Rebond entre particules",
+      particlesLife: "Forces de groupe",
+      particlesLifeStrength: "Force",
+      particlesLifeRadius: "Portée",
+      particlesLifeRandom: "Aléatoire",
+      particlesLifeDefault: "Poursuite",
+      hintParticlesCollide: "Avec Collisions, les particules se heurtent au lieu de se traverser : elles s'entassent, s'empilent et se poussent. Rebond entre particules est la part de vitesse qu'un choc conserve.",
+      hintParticlesLife: "Les forces de groupe font s'attirer ou se repousser les groupes de couleur : l'essaim forme des cellules, des chaînes et des créatures qui se poursuivent. Dans la grille, chaque ligne est un groupe et chaque colonne ce qu'il ressent envers un autre groupe : vert attire, rouge repousse. Cliquez sur une case pour parcourir les valeurs ou faites-la glisser vers le haut ou le bas. Lignes et colonnes n'ont pas à correspondre : si le rouge poursuit le bleu pendant que le bleu fuit le rouge, ils ne s'arrêtent jamais. Marche mieux avec plusieurs groupes de couleur et un peu de frottement.",
       particlesLaunchSpeed: "Vitesse de lancer",
       particlesLaunchAngle: "Direction du lancer",
       particlesLaunchCone: "Cône du lancer",
@@ -15764,7 +16622,7 @@ void main() {
       particlesBurstCount: 'Quantité au lâcher',
       particlesDrop: 'Lâcher',
       particlesClear: 'Effacer',
-      hintParticlesSpawn: 'Faites glisser le marqueur d\'origine dans la salle pour le déplacer. Cliquez ailleurs dans la salle pour y lâcher des particules : elles partent au repos et tombent, sauf si Lancer est activé.',
+      hintParticlesSpawn: 'Faites glisser le marqueur d\'origine dans la salle pour le déplacer. Cliquez ailleurs dans la salle pour y lâcher des particules : elles partent au repos et tombent, sauf si Lancer est activé. Gardez le bouton enfoncé et glissez pour les emporter ; relâchez en plein geste pour les lancer.',
       particlesGroups: 'Groupes de couleur',
       schemeRainbow: 'Arc-en-ciel',
       schemeAnalogous: 'Analogue',
@@ -15776,7 +16634,7 @@ void main() {
       schemeNoir: 'Noir',
       schemePantone: 'Pantone',
       schemeRandom: 'Aléatoire',
-      hintParticlesGroups: 'Choisissez une couleur, puis cliquez sur Lâcher ou activez la génération continue — les nouvelles particules utilisent le groupe sélectionné ici, pour construire un motif une couleur à la fois.',
+      hintParticlesGroups: 'Choisissez une couleur, puis cliquez sur Lâcher ou activez la génération continue — les nouvelles particules utilisent le groupe sélectionné ici, pour construire un motif une couleur à la fois. Mélanger les couleurs donne aux nouvelles particules chaque groupe à tour de rôle.',
       fieldPulse: 'Impulsion',
       fieldWaveform: 'Forme d\'onde',
       fieldWfCont: 'Continue',
@@ -15854,6 +16712,10 @@ void main() {
       envelopeDecay: 'Déclin d\'enveloppe',
       onBeatRipple: 'Sur le temps : onde',
       onBeatHue: 'Sur le temps : saut de teinte',
+      onBeatPtDrop: "Sur le temps : lâcher des particules",
+      onBeatPtKick: "Sur le temps : pousser les particules",
+      beatKickStrength: "Force de poussée",
+      hintBeatParticles: "En mode Particules, un temps peut lâcher une salve à chaque point d'émission et pousser toutes les particules vers l'extérieur depuis l'anneau doré de l'attracteur, de la Force de poussée (px/s).",
       hueStepDeg: 'Pas de teinte (°)',
       inputLabel: 'Entrée',
       statusLabel: 'État',
@@ -16081,7 +16943,7 @@ void main() {
       segments: S.segments,
       widthWave: S.widthWave, trails: S.trails, bloom: S.bloom, kaleido: S.kaleido, generative: S.generative, phosphor: S.phosphor, rings: S.rings, field: S.field, particles: S.particles,
       audio: { sensitivity: S.audio.sensitivity, smoothing: S.audio.smoothing, autoGain: S.audio.autoGain },
-      beat: { enabled: S.beat.enabled, sensitivity: S.beat.sensitivity, decay: S.beat.decay, ripple: S.beat.ripple, hueJump: S.beat.hueJump, hueStep: S.beat.hueStep },
+      beat: { enabled: S.beat.enabled, sensitivity: S.beat.sensitivity, decay: S.beat.decay, ripple: S.beat.ripple, hueJump: S.beat.hueJump, hueStep: S.beat.hueStep, ptDrop: S.beat.ptDrop, ptKick: S.beat.ptKick, ptKickStrength: S.beat.ptKickStrength },
       lfo: { rate1: S.lfo.rate1, rate2: S.lfo.rate2, sync1: S.lfo.sync1, sync2: S.lfo.sync2 },
       bpm: S.bpm
     }));
@@ -16480,6 +17342,7 @@ void main() {
     // Beat detection
     beatSens: () => FACTORY.beat.sensitivity,
     beatDecay: () => FACTORY.beat.decay,
+    beatPtKickStrength: () => FACTORY.beat.ptKickStrength ?? 400,
     // Particles
     particlesSize: () => FACTORY.particles.size,
     particlesMaxCount: () => FACTORY.particles.maxCount,
@@ -16492,6 +17355,10 @@ void main() {
     particlesWindGrip: () => FACTORY.particles.windGrip,
     particlesWindScale: () => FACTORY.particles.windScale,
     particlesWindEvolve: () => FACTORY.particles.windEvolve,
+    particlesCollideBounce: () => FACTORY.particles.collideBounce,
+    particlesLifeStrength: () => FACTORY.particles.lifeStrength,
+    particlesLifeRadius: () => FACTORY.particles.lifeRadius,
+    particlesColorSpeed: () => FACTORY.particles.colorSpeed,
     particlesGravityAngle: () => FACTORY.particles.gravityAngle,
     particlesAttract: () => FACTORY.particles.attractStrength,
     particlesSpawnRate: () => FACTORY.particles.spawnRate,
@@ -17135,7 +18002,10 @@ void main() {
                  emitters: particleEmitters.map(e => ({ x: e.x, y: e.y })),
                  spinDeg: particleSpinDeg };
       },
-      stepMover, syncParticlesUI, windFlow, windPsiGrad,
+      set collideIters(v) { COLLIDE_ITERS = v; },
+      dropAtSpawnPoints, kickParticles, movePointerHold, releaseParticleHold,
+      get particleHold() { return particleHold; },
+      stepMover, syncParticlesUI, windFlow, windPsiGrad, collideParticles, wallGridHit, wallGridInside, wallGridUsable, applyLifeForces, defaultLifeMatrix, rebuildLifeMatrix,
       get particleWindT() { return particleWindT; }, set particleWindT(v) { particleWindT = v; },
       // Segments / persistence surface for headless tests
       currentPreset, applyPreset, readSegments, syncSegmentsUI, captureScene, startTransition,
