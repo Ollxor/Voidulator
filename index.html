@@ -17772,6 +17772,18 @@ void main() {
   // ---- Hover help tooltips ----
   // Keyed by data-i18n value; covers the controls people ask about.
   const TIP = {
+    particlesRecipe: 'Loads a ready-made particle setup (only the particle settings change) and starts it from an empty room.',
+    particlesCollide: 'Particles bump into each other like balls instead of passing through, so they pile up and stack. Costs more with thousands of particles.',
+    particlesCollideBounce: 'How much speed a particle-to-particle bump keeps: 0 = they stop dead, 1 = perfectly springy.',
+    particlesLife: 'Colour groups attract or repel each other using the grid below ("particle life"). Uneven rules, like red chasing blue while blue flees, keep things moving.',
+    particlesLifeStrength: 'How hard the group forces pull and push (px/s²). Pair it with some friction so the swarm does not just speed up.',
+    particlesLifeRadius: 'How far away (px) a particle still feels the others. Larger reach makes bigger structures but costs more.',
+    particlesGroupCycle: 'New particles take every colour group in turn, instead of only the selected one. Group forces need this to have several groups to work with.',
+    particlesColorBy: 'Group: each particle keeps its group colour. Speed: slow to fast runs through the scheme. Direction: the colour wheel by heading.',
+    particlesColorSpeedMax: 'The speed (px/s) that reaches the last colour of the scheme when colouring by Speed.',
+    particlesStrands: 'Joins the continuous spawn into lines: each new particle links to the one before it from the same spawn point.',
+    particlesStrandStiff: '0 only draws the line; higher turns each link into a spring, so the line holds together and swings like a rope.',
+    onBeatPtKick: 'On each detected beat every particle is pushed outward from the gold attractor ring by Kick strength.',
     autoGain: 'Tracks how loud the input actually is and sets the gain for you, so the meters and audio modulation keep a useful range as tracks get louder or quieter. Replaces the Sensitivity slider while on (it greys out). Beat detection is unaffected either way — it always reads the true, ungained level.',
     level: 'Per-band input levels. All is the full spectrum; Low/Mid/High are the same three bands you can route separately in the Modulation Matrix. Aim for bars that move through their range rather than sitting pinned at the top.',
     roomShape: 'The boundary beams, rings and waves bounce inside. Circle is smoothest; polygons and bent/parabolic rooms give richer reflections.',
