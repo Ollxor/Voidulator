@@ -25,3 +25,10 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Run smoke test
         run: node tests/smoke.mjs
+      # The nine panel gates (~1 min). Advisory for now: gates 2 and 5 measure
+      # text widths, which depend on the runner's fonts, and they have only
+      # been proven on Windows. Flip continue-on-error off once a few runs
+      # on ubuntu-latest come back clean.
+      - name: UI gates (advisory)
+        continue-on-error: true
+        run: node tests/ui-gates.mjs
