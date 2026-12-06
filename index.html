@@ -326,6 +326,9 @@
     gap: 6px;
     align-items: center;
   }
+  /* A word-button instead of a number (Tap, Learn) sizes to its caption:
+     in 44px "Learn" and the es/pt "Tap" (Pulsa/Toque) were clipped. */
+  .ctrl-row.ctrl-row-btn { grid-template-columns: minmax(0, 1fr) auto; }
   
   /* Speed control: Option E - label+value above, full slider below */
   .speed-control {
@@ -3597,7 +3600,7 @@
         </div>
         <div class="subgrid">
           <label data-i18n="tempoBpm">Tempo (BPM)</label>
-          <div class="ctrl-row">
+          <div class="ctrl-row ctrl-row-btn">
             <input id="bpmNum" type="number" min="30" max="300" step="0.1" value="120">
             <button class="btn" id="tapTempo" data-i18n="tap">Tap</button>
           </div>
@@ -3687,7 +3690,7 @@
           <label data-i18n="statusLabel">Status</label>
           <div id="midiStatus" class="midi-status">Off</div>
           <label data-i18n="learn">Learn</label>
-          <div class="ctrl-row">
+          <div class="ctrl-row ctrl-row-btn">
             <select id="midiLearnParam"></select>
             <button class="btn" id="midiLearnBtn">Learn</button>
           </div>
@@ -5253,7 +5256,7 @@
     ['particles.spawnSpin', 0, 'lerp', -360, 360],
     ['particles.geometric', true, 'end'], ['particles.rot', 0, 'angle', 0, 360], ['particles.spin', 0, 'lerp', -180, 180],
     ['particles.spawnAim', 'fixed', 'mid'],
-    ['particles.bounciness', 0.8, 'lerp'], ['particles.friction', 0.15, 'lerp'],
+    ['particles.bounciness', 0.8, 'lerp', 0, 1], ['particles.friction', 0.15, 'lerp', 0, 3],
     ['particles.windOn', false, 'mid'], ['particles.windSpeed', 120, 'lerp', 0, 600],
     ['particles.windGrip', 1.5, 'lerp', 0, 10], ['particles.windScale', 0.5, 'lerp', 0.1, 2],
     ['particles.windEvolve', 0.2, 'lerp', 0, 2],
@@ -5263,9 +5266,9 @@
     ['particles.strands', false, 'mid'], ['particles.strandStiff', 0.5, 'lerp', 0, 1],
     ['particles.strandWidth', 2, 'lerp', 0.2, 24],
     ['particles.spawnRate', 0, 'lerp', 0, 200], ['particles.spawnSpeed', [60, 160], 'vec'],
-    ['particles.spawnSpread', 3, 'lerp'], ['particles.spawnAngle', 0, 'angle'], ['particles.spawnCone', 360, 'lerp'],
+    ['particles.spawnSpread', 3, 'lerp', 0, 40], ['particles.spawnAngle', 0, 'angle', 0, 360], ['particles.spawnCone', 360, 'lerp', 0, 360],
     ['particles.dropLaunch', false, 'mid'], ['particles.dropSpeed', [60, 160], 'vec'],
-    ['particles.dropAngle', 0, 'angle'], ['particles.dropCone', 360, 'lerp'],
+    ['particles.dropAngle', 0, 'angle', 0, 360], ['particles.dropCone', 360, 'lerp', 0, 360],
     ['particles.burstCount', 60, 'end', 1, 500, true], ['particles.groups', 3, 'end', 1, 8, true],
     ['particles.groupCycle', false, 'end'], ['particles.colorMode', 'group', 'mid'],
     ['particles.colorSpeed', 400, 'lerp', 20, 2000], ['particles.activeGroup', 0, 'end', 0, 7, true], ['particles.scheme', 'rainbow', 'end'],
@@ -5359,6 +5362,15 @@
     }
     if (out.particles && !['fixed', 'radial'].includes(out.particles.spawnAim ?? 'fixed')) out.particles.spawnAim = 'fixed';
     if (out.particles && !PARTICLE_COLOR_MODES.includes(out.particles.colorMode ?? 'group')) out.particles.colorMode = 'group';
+    // Speed ranges: two finite numbers, 0..3000 px/s (wider than the 0..500
+    // slider: the Fountain recipe uses 550), or missing = default
+    for (const k of ['spawnSpeed', 'dropSpeed']) {
+      if (!out.particles || out.particles[k] === undefined) continue;
+      const v = out.particles[k];
+      const a = Array.isArray(v) ? [Number(v[0]), Number(v[1])] : [];
+      if (a.length === 2 && a.every(isFinite)) out.particles[k] = a.map(x => clamp(x, 0, 3000));  // (= PARTICLE_THROW_MAX, declared after the loaders)
+      else delete out.particles[k];
+    }
     // Group-force matrix: always 64 numbers in -1..1 (or missing = default)
     if (out.particles && out.particles.lifeMatrix !== undefined) {
       const m = out.particles.lifeMatrix;
@@ -9248,8 +9260,14 @@ void main() {
     }
   }
 
+  // A dead particle lets go of its strand link too. Only flagging it left
+  // the oldest live particle holding, through its prev chain, every particle
+  // its spawn point ever made: a leak of ~490k objects an hour with the
+  // Silk strands recipe. Live particles may still point at one dead one.
+  function killParticle(p) { p.dead = true; p.prev = null; }
+
   function clearLiveParticles() {
-    for (const p of liveParticles) p.dead = true;
+    for (const p of liveParticles) killParticle(p);
     liveParticles = []; particleStepAcc = 0; particleStrandTail = [];
   }
 
@@ -9259,7 +9277,7 @@ void main() {
   function trimLiveParticles() {
     if (liveParticles.length > S.particles.maxCount) {
       const gone = liveParticles.splice(0, liveParticles.length - S.particles.maxCount);
-      for (const p of gone) p.dead = true;  // strands linked to them let go
+      for (const p of gone) killParticle(p);  // strands linked to them let go
     }
   }
 
@@ -9373,7 +9391,7 @@ void main() {
       p.ox = p.x; p.oy = p.y;  // start of this step, for the draw's interpolation
       if (p.held && particleHold) holdParticle(p); else advanceParticle(p, dtSec);
       p.age = (p.age || 0) + dtSec;
-      if (life && p.age >= life - 1e-9) { p.dead = true; continue; }  // (120 × 1/120 sums to just under 1)
+      if (life && p.age >= life - 1e-9) { killParticle(p); continue; }  // (120 × 1/120 sums to just under 1)
       liveParticles[w++] = p;
     }
     liveParticles.length = w;
@@ -11552,6 +11570,10 @@ void main() {
       // there — same "click empty space to act" convention as Wave field's
       // ripple, just spawning particles instead of a ripple impulse.
       const p = constrainToRoom({ x, y });
+      // A second finger lets go of the first finger's batch (thrown at that
+      // finger's speed). Replacing the hold without releasing it left the
+      // old batch held for good, jumping to every later hold.
+      if (particleHold) releaseParticleHold(e.timeStamp);
       dropParticleBurst(p.x, p.y);
       // Keep hold of this drop: dragging carries it, releasing throws it
       // (see particleHold). The new particles are the pool's newest.
@@ -12708,7 +12730,7 @@ void main() {
         const cell = document.createElement('button');
         cell.type = 'button';
         cell.className = 'life-cell';
-        cell.dataset.label = `Group ${a + 1} → ${b + 1}`;
+        cell.dataset.label = `${getTranslation('particlesGroupN').replace('{n}', a + 1)} → ${b + 1}`;
         const idx = a * 8 + b;
         lifeCellStyle(cell, M[idx] || 0);
         let y0 = 0, v0 = 0, dragged = false, pid = null;
@@ -12870,7 +12892,7 @@ void main() {
       sw.type = 'button';
       sw.className = 'particle-group-sw' + (i === S.particles.activeGroup ? ' active' : '');
       sw.style.background = `hsl(${col.h}, ${col.s}%, ${col.l}%)`;
-      sw.title = `Group ${i + 1}`;
+      sw.title = getTranslation('particlesGroupN').replace('{n}', i + 1);
       sw.addEventListener('click', () => { S.particles.activeGroup = i; rebuildParticleGroupSwatches(); });
       particlesGroupSwatchesEl.appendChild(sw);
     }
@@ -13126,7 +13148,7 @@ void main() {
   _on(midiLearnBtn, 'click', () => {
     S.midi.learnArmed = !S.midi.learnArmed;
     midiLearnBtn.classList.toggle('learning', S.midi.learnArmed);
-    midiLearnBtn.textContent = S.midi.learnArmed ? 'Move a knob…' : 'Learn';
+    midiLearnBtn.textContent = getTranslation(S.midi.learnArmed ? 'midiMoveKnob' : 'learn');
   });
   _on(midiNoteBeatToggleBtn, 'click', () => { S.midi.noteBeat = !S.midi.noteBeat; syncBeatUI(); saveModConfig(); });
 
@@ -13831,7 +13853,7 @@ void main() {
         S.midi.bindings[key] = midiLearnParamEl.value;
         S.midi.learnArmed = false;
         midiLearnBtn.classList.remove('learning');
-        midiLearnBtn.textContent = 'Learn';
+        midiLearnBtn.textContent = getTranslation('learn');
         saveMidiBindings();
         renderMidiBindings();
         return;
@@ -15724,6 +15746,7 @@ void main() {
       particlesLifeStrength: "Force",
       particlesLifeRadius: "Reach",
       particlesLifeRandom: "Randomise",
+      particlesGroupN: "Group {n}",
       particlesLifeDefault: "Chase",
       hintParticlesCollide: "Collide makes particles bump into each other instead of passing through, so they pile up, stack and push each other around. Collision bounce is how much speed a bump keeps.",
       hintParticlesLife: "Group forces let the colour groups attract or repel each other, so the swarm forms cells, chains and creatures that chase each other. In the grid each row is a group and each column what it feels toward another group: green pulls, red pushes. Click a cell to step through values or drag it up and down. Rows and columns needn't match: if red chases blue while blue flees red, they keep moving. Works best with several colour groups and some friction.",
@@ -15832,6 +15855,7 @@ void main() {
       inputLabel: 'Input',
       statusLabel: 'Status',
       learn: 'Learn',
+      midiMoveKnob: 'Move a knob…',
       notesToBeat: 'Notes → beat',
       resolution: 'Resolution',
       record: 'Record',
@@ -16116,6 +16140,7 @@ void main() {
       particlesLifeStrength: "Fuerza",
       particlesLifeRadius: "Alcance",
       particlesLifeRandom: "Aleatorio",
+      particlesGroupN: "Grupo {n}",
       particlesLifeDefault: "Persecución",
       hintParticlesCollide: "Con Colisiones las partículas chocan entre sí en lugar de atravesarse, así que se amontonan, se apilan y se empujan. Rebote entre partículas es cuánta velocidad conserva un choque.",
       hintParticlesLife: "Las fuerzas de grupo hacen que los grupos de color se atraigan o se repelan, y el enjambre forma células, cadenas y criaturas que se persiguen. En la cuadrícula cada fila es un grupo y cada columna lo que siente hacia otro grupo: verde atrae, rojo repele. Haz clic en una celda para recorrer valores o arrástrala arriba y abajo. Filas y columnas no tienen por qué coincidir: si el rojo persigue al azul y el azul huye del rojo, no paran de moverse. Funciona mejor con varios grupos de color y algo de fricción.",
@@ -16224,6 +16249,7 @@ void main() {
       inputLabel: 'Entrada',
       statusLabel: 'Estado',
       learn: 'Aprender',
+      midiMoveKnob: 'Mueve un control…',
       notesToBeat: 'Notas → ritmo',
       resolution: 'Resolución',
       record: 'Grabar',
@@ -16508,6 +16534,7 @@ void main() {
       particlesLifeStrength: "Força",
       particlesLifeRadius: "Alcance",
       particlesLifeRandom: "Aleatório",
+      particlesGroupN: "Grupo {n}",
       particlesLifeDefault: "Perseguição",
       hintParticlesCollide: "Com Colisões as partículas chocam umas com as outras em vez de se atravessarem, por isso amontoam-se, empilham-se e empurram-se. Ressalto entre partículas é quanta velocidade um choque conserva.",
       hintParticlesLife: "As forças de grupo fazem os grupos de cor atrair-se ou repelir-se, e o enxame forma células, cadeias e criaturas que se perseguem. Na grelha cada linha é um grupo e cada coluna o que sente por outro grupo: verde atrai, vermelho repele. Clique numa célula para percorrer valores ou arraste-a para cima e para baixo. Linhas e colunas não têm de coincidir: se o vermelho persegue o azul e o azul foge do vermelho, nunca param. Funciona melhor com vários grupos de cor e algum atrito.",
@@ -16616,6 +16643,7 @@ void main() {
       inputLabel: 'Entrada',
       statusLabel: 'Estado',
       learn: 'Aprender',
+      midiMoveKnob: 'Mova um controle…',
       notesToBeat: 'Notas → batida',
       resolution: 'Resolução',
       record: 'Gravar',
@@ -16900,6 +16928,7 @@ void main() {
       particlesLifeStrength: "Force",
       particlesLifeRadius: "Portée",
       particlesLifeRandom: "Aléatoire",
+      particlesGroupN: "Groupe {n}",
       particlesLifeDefault: "Poursuite",
       hintParticlesCollide: "Avec Collisions, les particules se heurtent au lieu de se traverser : elles s'entassent, s'empilent et se poussent. Rebond entre particules est la part de vitesse qu'un choc conserve.",
       hintParticlesLife: "Les forces de groupe font s'attirer ou se repousser les groupes de couleur : l'essaim forme des cellules, des chaînes et des créatures qui se poursuivent. Dans la grille, chaque ligne est un groupe et chaque colonne ce qu'il ressent envers un autre groupe : vert attire, rouge repousse. Cliquez sur une case pour parcourir les valeurs ou faites-la glisser vers le haut ou le bas. Lignes et colonnes n'ont pas à correspondre : si le rouge poursuit le bleu pendant que le bleu fuit le rouge, ils ne s'arrêtent jamais. Marche mieux avec plusieurs groupes de couleur et un peu de frottement.",
@@ -17008,6 +17037,7 @@ void main() {
       inputLabel: 'Entrée',
       statusLabel: 'État',
       learn: 'Apprendre',
+      midiMoveKnob: 'Tournez un bouton…',
       notesToBeat: 'Notes → rythme',
       resolution: 'Résolution',
       record: 'Enregistrer',
@@ -17130,6 +17160,8 @@ void main() {
     // after the sweep above \u2014 their data-i18n holds only the resting-state
     // text, so translating mid-state would lie about what the button does.
     if (audioToggleBtn && S.audio.active) audioToggleBtn.textContent = getTranslation('stopListening');
+    const learnBtn = document.getElementById('midiLearnBtn');
+    if (learnBtn) learnBtn.textContent = getTranslation(S.midi.learnArmed ? 'midiMoveKnob' : 'learn');
   }
   
   function loadLanguage() {
@@ -17154,6 +17186,8 @@ void main() {
       localStorage.setItem('voidulator-language', lang);
     } catch (e) { }
     applyTranslations();
+    // Built-in-JS labels ("Group 2 → 3") are made at build time, so rebuild
+    rebuildLifeMatrix(); rebuildParticleGroupSwatches();
   }
   
   document.getElementById('languageSelect')?.addEventListener('change', (e) => {
@@ -17543,8 +17577,12 @@ void main() {
     shapeTitle: () => { S.widthWave = F().widthWave; },
     ringsTitle: () => { S.rings = F().rings; syncRingsUI(); },
     fieldTitle: () => { const en = S.field.enabled; S.field = F().field; S.field.enabled = en; syncFieldUI(); },
-    particlesTitle: () => { const en = S.particles.enabled; S.particles = F().particles; S.particles.enabled = en; syncParticlesUI(); },
-    // The two split-off particle groups reset only their own settings
+    // Each of the three particle groups resets only its own settings. The
+    // Particles group used to replace all of S.particles, wiping the forces
+    // and spawn points set up in the other two. (Its preset row still saves
+    // and loads the whole particle setup.)
+    particlesTitle: () => { resetParticleKeys(Object.keys(F().particles).filter(k =>
+      k !== 'enabled' && !PARTICLE_FORCE_KEYS.includes(k) && !PARTICLE_SPAWN_KEYS.includes(k))); },
     particlesForcesTitle: () => { resetParticleKeys(PARTICLE_FORCE_KEYS); },
     particlesSpawnTitle: () => { resetParticleKeys(PARTICLE_SPAWN_KEYS); },
     trails: () => { S.trails = F().trails; },

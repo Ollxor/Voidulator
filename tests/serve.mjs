@@ -9,7 +9,7 @@
 // that need scenes use Voidulator.DEFAULT_SCENES_DB instead.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, dirname } from 'node:path';
+import { extname, join, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,13 +18,17 @@ const MIME = {
   '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon'
 };
 
-/** Serve the repo root on `port` (0 = any free port). Resolves to { url, close }. */
-export async function startServer(port = 0) {
+/** Serve `dir` (default: the repo root) on `port` (0 = any free port).
+ *  Resolves to { url, close }. Paths that resolve outside `dir` get a 403. */
+export async function startServer(port = 0, dir = root) {
+  const base = resolve(dir);
   const server = createServer(async (req, res) => {
     try {
       let p = decodeURIComponent(req.url.split('?')[0]);
       if (p === '/') p = '/index.html';
-      const data = await readFile(join(root, p));
+      const file = resolve(base, '.' + p);
+      if (!file.startsWith(base + sep)) { res.writeHead(403); res.end(); return; }
+      const data = await readFile(file);
       res.writeHead(200, { 'Content-Type': MIME[extname(p)] || 'application/octet-stream' });
       res.end(data);
     } catch {

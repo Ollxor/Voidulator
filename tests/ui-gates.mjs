@@ -33,6 +33,14 @@ const want = n => ONLY.length === 0 || ONLY.includes(n);
 const LANGS = ['en', 'es', 'pt', 'fr'];
 const MODES = ['beams', 'rings', 'both', 'particles', 'field', 'generative'];
 const SHAPES = ['circle', 'ellipse'];           // ellipse is what reveals #eccentricity
+// Particle options whose rows stay hidden until they are switched on (toggle
+// id -> the S.particles key it sets). Gates 2 and 6 turn them all on through
+// the real controls, so a toggle that stops revealing its row fails gate 6
+// instead of hiding behind an exemption, and gate 2 measures those labels in
+// every language. Turning them on only ever reveals rows, so it's a superset.
+const PARTICLE_OPTION_TOGGLES = { particlesLaunchToggle: 'dropLaunch', particlesWindToggle: 'windOn',
+  particlesStrandsToggle: 'strands', particlesCollideToggle: 'collide', particlesLifeToggle: 'lifeOn' };
+const PARTICLE_OPTION_SELECTS = { particlesAttractMove: 'shape', particlesEmitMove: 'shape' };  // Shape also shows Sides
 
 /**
  * Controls that legitimately never render. Each needs a reason — an
@@ -44,43 +52,6 @@ const REACHABILITY_EXEMPT = {
   segCol:            'only shown when the selected segment has inherit-colour off',
   segItemWavelength: 'only shown when the selected segment has its own drift on',
   segItemSpeed:      'only shown when the selected segment has its own drift on',
-  particlesDropAngle:    'Launch sub-group: only shown when particle drops have Launch on (off by default)',
-  particlesDropAngleNum: 'Launch sub-group: only shown when particle drops have Launch on (off by default)',
-  particlesDropCone:     'Launch sub-group: only shown when particle drops have Launch on (off by default)',
-  particlesDropConeNum:  'Launch sub-group: only shown when particle drops have Launch on (off by default)',
-  particlesAttractMoveRate: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesAttractMoveRateNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesAttractMoveSize: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesAttractMoveSizeNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesAttractMoveSides: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesAttractMoveSidesNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesEmitMoveRate: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesEmitMoveRateNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesEmitMoveSize: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesEmitMoveSizeNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesEmitMoveSides: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesEmitMoveSidesNum: 'Motion sub-group: only shown when its motion mode is not Off (the default)',
-  particlesWindSpeed: 'Wind sub-group: only shown when particle Wind is on (off by default)',
-  particlesWindSpeedNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
-  particlesWindGrip: 'Wind sub-group: only shown when particle Wind is on (off by default)',
-  particlesWindGripNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
-  particlesWindScale: 'Wind sub-group: only shown when particle Wind is on (off by default)',
-  particlesWindScaleNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
-  particlesWindEvolve: 'Wind sub-group: only shown when particle Wind is on (off by default)',
-  particlesWindEvolveNum: 'Wind sub-group: only shown when particle Wind is on (off by default)',
-  particlesStrandStiff: 'Strands sub-group: only shown when particle Strands is on (off by default)',
-  particlesStrandStiffNum: 'Strands sub-group: only shown when particle Strands is on (off by default)',
-  particlesStrandWidth: 'Strands sub-group: only shown when particle Strands is on (off by default)',
-  particlesStrandWidthNum: 'Strands sub-group: only shown when particle Strands is on (off by default)',
-  particlesCollideBounce: 'Collide sub-group: only shown when particle Collide is on (off by default)',
-  particlesCollideBounceNum: 'Collide sub-group: only shown when particle Collide is on (off by default)',
-  particlesLifeStrength: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
-  particlesLifeStrengthNum: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
-  particlesLifeRadius: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
-  particlesLifeRadiusNum: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
-  particlesLifeRandomBtn: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
-  particlesLifeDefaultBtn: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
-  particlesLifeClearBtn: 'Group forces sub-group: only shown when particle Group forces is on (off by default)',
 };
 
 /** Direction A spec — the fidelity target (see the reference artifact).
@@ -117,6 +88,22 @@ async function open(browser, { width = 1400, height = 900, lang = null } = {}) {
   return { ctx, page, errors };
 }
 
+// Returns findings: a toggle that's missing or didn't switch its option on
+const showParticleOptions = page => page.evaluate(({ toggles, selects }) => {
+  const S = window.Voidulator.S, bad = [];
+  for (const [id, key] of Object.entries(toggles)) {
+    const b = document.getElementById(id);
+    if (!b) { bad.push(`#${id} missing`); continue; }
+    if (!S.particles[key]) b.click();
+    if (!S.particles[key]) bad.push(`#${id} did not turn ${key} on`);
+  }
+  for (const [id, v] of Object.entries(selects)) {
+    const el = document.getElementById(id);
+    if (!el) { bad.push(`#${id} missing`); continue; }
+    el.value = v; el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  return bad;
+}, { toggles: PARTICLE_OPTION_TOGGLES, selects: PARTICLE_OPTION_SELECTS });
 const setMode  = (page, m) => page.evaluate(v => { const s = document.getElementById('emissionSel'); s.value = v; s.dispatchEvent(new Event('change')); }, m);
 const setShape = (page, s) => page.evaluate(v => { const e = document.getElementById('shape'); if (e) { e.value = v; e.dispatchEvent(new Event('change')); } }, s);
 
@@ -207,7 +194,7 @@ const measureClipping = page => page.evaluate(() => {
  */
 const measureNumberOverflow = page => page.evaluate(async () => {
   const tabs = [...document.querySelectorAll('.panel-tabs button')];
-  const modes = ['beams', 'rings', 'both', 'field', 'generative'];
+  const modes = ['beams', 'rings', 'both', 'particles', 'field', 'generative'];
   const out = new Map();
   for (const t of tabs) {
     t.click();
@@ -322,15 +309,31 @@ async function gate1(browser) {                                   // fidelity (a
 
 async function gate2(browser) {                                   // label clipping, 4 languages
   const f = [];
+  // Every tab x emission mode, advanced (a superset of simple), with the
+  // particle options on. It used to measure only the tab open at load, so
+  // labels on every other tab were never checked in any language.
   for (const lang of LANGS) {
     const { ctx, page } = await open(browser, { lang });
-    (await measureClipping(page)).forEach(c => f.push(`[${lang}] ${c}`));
+    (await showParticleOptions(page)).forEach(c => f.push(`[${lang}] ${c}`));
+    await page.evaluate(() => document.body.classList.remove('mode-simple'));
+    const tabs = await page.evaluate(() => [...document.querySelectorAll('.panel-tabs button')].map(b => b.dataset.tab));
+    const found = new Set();
+    for (const tab of tabs) {
+      await page.evaluate(t => [...document.querySelectorAll('.panel-tabs button')].find(x => x.dataset.tab === t)?.click(), tab);
+      for (const mode of MODES) {
+        await setMode(page, mode);
+        await page.waitForTimeout(35);
+        (await measureClipping(page)).forEach(c => found.add(c));
+      }
+    }
+    found.forEach(c => f.push(`[${lang}] ${c}`));
     await ctx.close();
   }
   // Number-input overflow isn't language-dependent (digits, not translated
   // strings), so this runs once rather than per language.
   {
     const { ctx, page } = await open(browser);
+    await showParticleOptions(page);
     (await measureNumberOverflow(page)).forEach(c => f.push(c));
     await ctx.close();
   }
@@ -391,10 +394,24 @@ async function gate6(browser) {
       }
     }
   }
+  // Fourth axis: the particle options switched on (see PARTICLE_OPTION_TOGGLES)
+  await setMode(page, 'particles');
+  const optErr = await showParticleOptions(page);
+  for (const tab of tabs) {
+    await page.evaluate(t => {
+      const b = [...document.querySelectorAll('.panel-tabs button')].find(x => x.dataset.tab === t);
+      if (b) b.click();
+    }, tab);
+    await page.waitForTimeout(35);
+    (await page.evaluate(s => [...document.querySelectorAll(s)]
+      .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+      .map(e => e.id).filter(Boolean), SEL)).forEach(id => seen.add(id));
+  }
   await ctx.close();
   const never = all.filter(id => !seen.has(id) && !REACHABILITY_EXEMPT[id]);
   const stale = Object.keys(REACHABILITY_EXEMPT).filter(id => seen.has(id) || !all.includes(id));
   record(6, 'Every control reachable in some state', [
+    ...optErr,
     ...never.map(id => `#${id} — never visible in any mode/shape`),
     ...stale.map(id => `#${id} — exemption no longer needed, remove it`),
   ]);

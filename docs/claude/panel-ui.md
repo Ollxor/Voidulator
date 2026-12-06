@@ -80,6 +80,7 @@ The panel's top nav is **two rows, and they answer different questions**: the mo
 - **Bare `<input type=range>` (49 of them)** — `initValueReadouts()` injects a read-only `<span class="val">` after each and tags the slider `.has-val`. Injected at runtime rather than written into the markup, same reasoning as the per-group reset buttons. The span carries no `data-i18n` and is never a child of a translated element, so `applyTranslations()` can't destroy it.
 - **`.ctrl-row` holding range+number (31)** — tagged `.paired`, and `display: contents` **dissolves the wrapper** so its two children become grid items directly, putting the number input in the *same* column as `.val`. Without that the number would sit inside column 2 and the two readout styles wouldn't line up. The four `.ctrl-row`s that hold something else (colour picker, select+button) are deliberately left untagged and keep spanning.
 - **Everything else** (select, button, stepper, dual-range) — has no value to show, so it spans columns 2–3 and keeps its old width.
+- **`.ctrl-row` holding a field + a word-button** (Tempo's Tap, MIDI Learn) — tagged `.ctrl-row-btn`: `minmax(0,1fr) auto`, so the button sizes to its caption. The default 44px second column is sized for a number and clipped "Learn" and the es/pt "Tap" (found 2026-12-06, once gate 2 swept every tab).
 
 Three traps here, all of which bit during implementation:
 

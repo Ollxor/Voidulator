@@ -58,6 +58,9 @@ Trails faded by a fixed amount *per drawn frame*, so on a 144Hz monitor they wer
 ### 🩹 Scenes without ring settings kept the previous scene's rings
 Loading an older scene that didn't save ring settings left whatever rings were live from before. It now loads the ring defaults.
 
+### 🩹 Clipped buttons: MIDI Learn and Tap
+The **Learn** button in the MIDI group was cut off in every language, and so was the tempo **Tap** button in Spanish and Portuguese ("Pulsa", "Toque"). Both now take the width their caption needs. The Learn button's caption ("Learn", "Move a knob…") is also translated now; it stayed in English in every language.
+
 ### ⚡ Faster
 - Particles resting on or sliding along the wall of a curved room (blob, ellipse, parabolic) were each checking all ~720 wall segments every step. A heap of 300 resting balls cost about 25ms a frame; now about half a millisecond.
 - Beam **Shapes** spend about a fifth of the time they did per frame.

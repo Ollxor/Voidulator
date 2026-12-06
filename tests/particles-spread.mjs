@@ -2,24 +2,15 @@
 // emergent divergence just above zero, energy conservation under the new
 // smaller wall epsilon, containment, and persistence round-trips.
 import { chromium } from 'playwright';
-import { createServer } from 'http';
-import { readFile } from 'fs/promises';
-import { extname, join, dirname } from 'path';
+import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { startServer, stubOutsideNetwork } from './serve.mjs';
 
+// REPO=<dir> runs the suite against another checkout (e.g. an older
+// index.html, to confirm a new check fails there first).
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = process.env.REPO || root;
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
-const server = createServer(async (req, res) => {
-  try {
-    let p = req.url.split('?')[0];
-    if (p === '/') p = '/index.html';
-    const data = await readFile(join(REPO, p));
-    res.writeHead(200, { 'Content-Type': MIME[extname(p)] || 'application/octet-stream' });
-    res.end(data);
-  } catch { res.writeHead(404); res.end(); }
-});
-await new Promise(r => server.listen(8791, r));
+const server = await startServer(0, REPO);
 
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -27,7 +18,8 @@ const errors = [];
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 await page.addInitScript(() => { try { localStorage.clear(); } catch {} });
-await page.goto('http://localhost:8791/');
+await stubOutsideNetwork(page, server.url);
+await page.goto(server.url);
 await page.waitForFunction(() => !!window.Voidulator);
 await page.waitForTimeout(800);
 
@@ -1582,6 +1574,82 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
   ok('budget: strands at full stiffness stay stable on 1/60 s steps for 20 s (looser, not blowing up)',
     r.strandSteps === 1200 && r.strands.finite && r.strands.mean < 0.1 && r.strands.worst < 1.5 && r.strands.maxV < 2000,
     JSON.stringify([r.strandSteps, r.strands]));
+}
+
+// ---- 27. Fixes from the pre-release review ----
+{
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, out = {};
+    // (a) Dead particles let go of their strand links: walking any live
+    // particle's prev chain meets at most one dead particle (it used to
+    // reach every particle that spawn point had ever made).
+    window.__setup({ shape: 'circle', particles: { strands: true, strandStiff: 0.3, spawnRate: 30, lifetime: 2, fade: 0.5, maxCount: 3000,
+      gravityStrength: 200, attractStrength: 0, windOn: false, collide: false, lifeOn: false, emittersNorm: [{ nx: 0.5, ny: 0.4 }] } });
+    V.advanceParticles(0);
+    window.__sim(20);
+    let worst = 0;
+    for (const p of V.liveParticles) {
+      let q = p.prev, dead = 0;
+      while (q) { if (q.dead) dead++; q = q.prev; if (dead > 10000) break; }
+      worst = Math.max(worst, dead);
+    }
+    out.deadChain = worst; out.live = V.liveParticles.length;
+    // trim and clear let go too
+    S.particles.maxCount = 5; V.advanceParticles(1 / 60);
+    out.trimmedChain = Math.max(...V.liveParticles.map(p => { let q = p.prev, d = 0; while (q) { if (q.dead) d++; q = q.prev; } return d; }));
+    S.particles.spawnRate = 0; V.clearLiveParticles();
+
+    // (b) A second pointer's drop releases the first pointer's held batch
+    for (const id of ['welcomeModal', 'splashOverlay']) { const m = document.getElementById(id); if (m) m.style.display = 'none'; }
+    window.__setup({ shape: 'circle', particles: { burstCount: 5, gravityStrength: 0, friction: 0, attractStrength: 0, dropLaunch: false,
+      spawnSpread: 0, strands: false, maxCount: 600 } });
+    V.advanceParticles(0);
+    const ov = document.getElementById('overlay'), rc = ov.getBoundingClientRect(), c = window.__center();
+    const ev = (type, pid, dx, dy, t) => ov.dispatchEvent(new PointerEvent(type, { pointerId: pid, bubbles: true, clientX: rc.left + c.x + dx,
+      clientY: rc.top + c.y + dy, isPrimary: pid === 1 }));
+    ev('pointerdown', 1, -80, 0); ev('pointermove', 1, -60, 0);   // finger 1 picks its batch up
+    const batch1 = V.liveParticles.slice();
+    out.held1 = batch1.filter(p => p.held).length;
+    ev('pointerdown', 2, 80, 0);                                  // finger 2 drops elsewhere
+    out.batch1HeldAfter2 = batch1.filter(p => p.held).length;
+    ev('pointermove', 2, 100, 0);
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }));
+    out.heldAtEnd = V.liveParticles.filter(p => p.held).length;
+    out.n = V.liveParticles.length;
+    V.clearLiveParticles();
+
+    // (c) The Particles group's ↺ resets only its own settings
+    Object.assign(S.particles, { size: 13, groupCycle: true, gravityStrength: 1234, windOn: true, spawnRate: 77, burstCount: 99,
+      emittersNorm: [{ nx: 0.2, ny: 0.3 }] });
+    document.querySelector('#particlesGroup .group-reset').click();
+    out.reset = { size: S.particles.size, groupCycle: S.particles.groupCycle, gravity: S.particles.gravityStrength, wind: S.particles.windOn,
+      rate: S.particles.spawnRate, burst: S.particles.burstCount, em: S.particles.emittersNorm[0].nx, enabled: S.particles.enabled };
+    document.querySelector('#particlesForcesGroup .group-reset').click();
+    document.querySelector('#particlesSpawnGroup .group-reset').click();
+    out.resetAll = [S.particles.gravityStrength, S.particles.windOn, S.particles.spawnRate, S.particles.burstCount];
+
+    // (d) Untrusted scenes: the previously unbounded particle fields are clamped
+    const bad = V.sanitizeScene({ particles: { dropAngle: 'x', dropCone: 9999, bounciness: 7, friction: -3, spawnSpread: 1e9,
+      spawnAngle: -50, spawnCone: 'y', dropSpeed: ['a', 5], spawnSpeed: [-10, 99999] } }).particles;
+    out.bad = bad;
+    const fine = V.sanitizeScene({ particles: { spawnSpeed: [400, 550], dropSpeed: [0, 0], bounciness: 1, friction: 2 } }).particles;
+    out.fine = fine;
+    return out;
+  });
+  ok('strands: a live particle reaches at most one dead particle through its links (no leak), also after a trim',
+    r.deadChain <= 1 && r.trimmedChain <= 1 && r.live > 30, JSON.stringify([r.deadChain, r.trimmedChain, r.live]));
+  ok('a second pointer dropping releases the first pointer\'s held batch; nothing stays held',
+    r.held1 === 5 && r.batch1HeldAfter2 === 0 && r.heldAtEnd === 0 && r.n === 10, JSON.stringify(r));
+  ok('Particles ↺ resets its own settings and leaves forces and spawn to their own ↺',
+    r.reset.size === 6 && r.reset.groupCycle === false && r.reset.gravity === 1234 && r.reset.wind === true &&
+    r.reset.rate === 77 && r.reset.burst === 99 && r.reset.em === 0.2 && r.reset.enabled === true &&
+    JSON.stringify(r.resetAll) === JSON.stringify([500, false, 0, 60]), JSON.stringify([r.reset, r.resetAll]));
+  ok('sanitize clamps drop/spawn angles, cones, spread, bounciness, friction and the speed ranges',
+    r.bad.dropAngle === 0 && r.bad.dropCone === 360 && r.bad.bounciness === 1 && r.bad.friction === 0 && r.bad.spawnSpread === 40 &&
+    r.bad.spawnAngle === 0 && r.bad.spawnCone === 360 && !('dropSpeed' in r.bad) && JSON.stringify(r.bad.spawnSpeed) === '[0,3000]' &&
+    JSON.stringify(r.fine.spawnSpeed) === '[400,550]' && JSON.stringify(r.fine.dropSpeed) === '[0,0]' && r.fine.bounciness === 1 && r.fine.friction === 2,
+    JSON.stringify([r.bad, r.fine]));
 }
 
 ok('no console or page errors during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
