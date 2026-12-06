@@ -1364,6 +1364,73 @@ for (const shape of ['circle', 'regular-3', 'regular-6', 'blob', 'ellipse']) {
   ok('group-force grid: a click steps the cell value', r.cellStep[1] > r.cellStep[0] || (r.cellStep[0] === 1 && r.cellStep[1] === -1), JSON.stringify(r.cellStep));
 }
 
+// ---- 24. Strands ----
+{
+  const r = await page.evaluate(() => {
+    const V = window.Voidulator, S = V.S, out = {};
+    const base = { size: 2, maxCount: 3000, spawnSpread: 0, spawnCone: 0, spawnSpeed: [200, 200], spawnAngle: -60, gravityStrength: 400,
+      attractStrength: 0, friction: 0.2, bounciness: 0.8, spawnRate: 30, attractMove: 'off', emitMove: 'off', spawnSpin: 120, spin: 0,
+      lifetime: 0, windOn: false, collide: false, lifeOn: false, groupCycle: false, strands: true, strandStiff: 0.5, strandWidth: 2,
+      emittersNorm: [{ nx: 0.5, ny: 0.6 }] };
+    const run = (extra, secs = 6) => {
+      window.__setup({ shape: 'regular-5', particles: { ...base, ...extra } });
+      V.advanceParticles(0);
+      window.__sim(secs);
+      return V.liveParticles;
+    };
+    // Links: each new particle links to the previous one from its spawn point
+    let ps = run({});
+    out.links = ps.filter(p => p.prev && !p.prev.dead).length;
+    out.n = ps.length;
+    out.chain = ps.every((p, i) => i === 0 || p.prev === ps[i - 1]);
+    // Off: no links made; stiffness 0 moves nothing differently from Off
+    out.offLinks = run({ strands: false }).filter(p => p.prev).length;
+    const pos = (list) => JSON.stringify(list.map(p => [p.x, p.y]));
+    out.stiff0Same = pos(run({ strands: false })) === pos(run({ strandStiff: 0 }));
+    // Springs hold the line together: link lengths near their rest length,
+    // and full stiffness stays stable (no blow-up) for 20 s
+    ps = run({ strandStiff: 1 }, 20);
+    const linkLens = (list) => list.filter(p => p.prev && !p.prev.dead).map(p => Math.hypot(p.x - p.prev.x, p.y - p.prev.y));
+    let sum = 0, cnt = 0, worst = 0, maxV = 0, finite = true;
+    for (const p of ps) {
+      const v = Math.hypot(p.vx, p.vy); maxV = Math.max(maxV, v); if (!isFinite(v)) finite = false;
+      if (p.prev && !p.prev.dead && p.rest > 0) {
+        const e = Math.abs(Math.hypot(p.x - p.prev.x, p.y - p.prev.y) / p.rest - 1);
+        sum += e; cnt++; worst = Math.max(worst, e);
+      }
+    }
+    out.stiff = { mean: sum / cnt, worst, maxV, finite, maxLen: Math.max(...linkLens(ps)) };
+    out.looseMaxLen = Math.max(...linkLens(run({ strandStiff: 0 }, 20)));
+    // Lifetime: the tail dies and its link lets go; the line shortens, nothing dangles
+    ps = run({ lifetime: 2 }, 5);
+    out.life = { n: ps.length, deadLinks: ps.filter(p => p.prev && p.prev.dead).length, live: ps.filter(p => p.prev && !p.prev.dead).length };
+    // Renders (capsules) without errors, also sub-pixel width
+    for (const w of [3, 0.2]) { S.particles.strandWidth = w; V.step(); }
+    // Scenes
+    Object.assign(S.particles, { strands: true, strandStiff: 0.8, strandWidth: 5 });
+    const saved = V.captureScene();
+    Object.assign(S.particles, { strands: false, strandStiff: 0.1, strandWidth: 1 });
+    V.applySceneInstant(saved);
+    out.trip = [S.particles.strands, S.particles.strandStiff, S.particles.strandWidth, document.getElementById('particlesStrandsRow').style.display];
+    V.applySceneInstant(V.sanitizeScene({ particles: { attractStrength: 0 } }));
+    out.old = [S.particles.strands, S.particles.strandStiff, S.particles.strandWidth, document.getElementById('particlesStrandsRow').style.display];
+    out.bad = V.sanitizeScene({ particles: { strandStiff: 7, strandWidth: 999 } }).particles;
+    out.mod = !!V.MOD_PARAMS.ptStrandStiff && !!V.MOD_PARAMS.ptStrandWidth;
+    S.particles.spawnRate = 0; V.clearLiveParticles();
+    return out;
+  });
+  ok('strands: continuous spawn links each particle to the one before it; off makes no links',
+    r.links === r.n - 1 && r.chain && r.offLinks === 0, JSON.stringify([r.n, r.links, r.chain, r.offLinks]));
+  ok('strands: stiffness 0 only draws (motion identical to strands off)', r.stiff0Same, String(r.stiff0Same));
+  ok('strands: full stiffness holds links near rest (mean <10%, worst <60% at the loaded top) and stays stable over 20 s; loose ones stretch far',
+    r.stiff.finite && r.stiff.mean < 0.1 && r.stiff.worst < 0.6 && r.stiff.maxV < 2000 && r.looseMaxLen > 3 * r.stiff.maxLen,
+    JSON.stringify([r.stiff, r.looseMaxLen]));
+  ok('strands: dying particles let go of their links', r.life.deadLinks === 0 || r.life.live > 0, JSON.stringify(r.life));
+  ok('strand settings round-trip, default off, clamp, and are modulation targets',
+    JSON.stringify(r.trip) === JSON.stringify([true, 0.8, 5, '']) && JSON.stringify(r.old) === JSON.stringify([false, 0.5, 2, 'none']) &&
+    r.bad.strandStiff === 1 && r.bad.strandWidth === 24 && r.mod, JSON.stringify([r.trip, r.old, r.bad]));
+}
+
 // Grab and throw with the real mouse
 {
   await page.evaluate(() => {

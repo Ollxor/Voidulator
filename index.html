@@ -3229,6 +3229,24 @@
         <div class="hint" data-i18n="hintParticlesMove">Motion moves the attractor or the spawn point around where you placed it (the small cross): Orbit circles it, Wander roams, Shape traces a polygon. Size is how far it strays, as a share of the room. A negative rate turns Orbit and Shape the other way. Direction spin turns the continuous spawn's direction, like a sprinkler.</div>
 
         <div class="subgrid" style="margin-top:8px;">
+          <label data-i18n="particlesStrands">Strands</label>
+          <button class="btn" id="particlesStrandsToggle">Off</button>
+        </div>
+        <div class="subgrid" id="particlesStrandsRow">
+          <label class="clickable" data-reset="particlesStrandStiff" data-i18n="particlesStrandStiff">Stiffness</label>
+          <div class="ctrl-row">
+            <input id="particlesStrandStiff" type="range" min="0" max="1" step="0.01" value="0.5">
+            <input id="particlesStrandStiffNum" type="number" min="0" max="1" step="0.01" value="0.5">
+          </div>
+          <label class="clickable" data-reset="particlesStrandWidth" data-i18n="particlesStrandWidth">Line width</label>
+          <div class="ctrl-row">
+            <input id="particlesStrandWidth" type="range" min="0.2" max="24" step="0.1" value="2">
+            <input id="particlesStrandWidthNum" type="number" min="0.2" max="24" step="0.1" value="2">
+          </div>
+        </div>
+        <div class="hint" data-i18n="hintParticlesStrands">Strands join each particle from the continuous spawn to the one before it, so every spawn point draws out a line that gravity, the attractor, wind and the walls bend. Stiffness 0 just draws the line; higher holds it together like a rope. A line shortens from its end as particles die, so use Lifetime or Max particles to set its length.</div>
+
+        <div class="subgrid" style="margin-top:8px;">
           <label data-i18n="ringEmitters">Emitters</label>
           <div class="stepper">
             <button class="btn step-btn" id="particlesEmDown">&#9660;</button>
@@ -4236,6 +4254,9 @@
       lifeStrength: 300,     // px/s^2 at the peak of the force profile
       lifeRadius: 80,        // px, how far a particle feels the others
       lifeMatrix: defaultLifeMatrix(), // 8x8, row = feeling group, column = felt group, -1..1
+      strands: false,        // continuous spawn draws out lines (see applyStrandSprings)
+      strandStiff: 0.5,      // 0 = drawn only, 1 = stiff spring links
+      strandWidth: 2,        // px line width
       spawnRate: 0,         // continuous spawn, particles/sec (0 = off)
       spawnSpeed: [60, 160], // initial speed range at spawn, px/s
       spawnSpread: 3,        // px — radius of the random position jitter at spawn. 0 means every particle starts at the EXACT same point, which is the whole point of the control: with the direction cone narrow too, a drop of 200 renders as one dot and only separates later, from the room's own geometry rather than from any staged offset.
@@ -5216,6 +5237,8 @@
     ['particles.collide', false, 'mid'], ['particles.collideBounce', 0.5, 'lerp', 0, 1],
     ['particles.lifeOn', false, 'mid'], ['particles.lifeStrength', 300, 'lerp', 0, 1500],
     ['particles.lifeRadius', 80, 'lerp', 10, 300], ['particles.lifeMatrix', defaultLifeMatrix(), 'vec'],
+    ['particles.strands', false, 'mid'], ['particles.strandStiff', 0.5, 'lerp', 0, 1],
+    ['particles.strandWidth', 2, 'lerp', 0.2, 24],
     ['particles.spawnRate', 0, 'lerp', 0, 200], ['particles.spawnSpeed', [60, 160], 'vec'],
     ['particles.spawnSpread', 3, 'lerp'], ['particles.spawnAngle', 0, 'angle'], ['particles.spawnCone', 360, 'lerp'],
     ['particles.dropLaunch', false, 'mid'], ['particles.dropSpeed', [60, 160], 'vec'],
@@ -6851,7 +6874,7 @@
   // simple accumulation trail (see renderParticlesGL) driven by the SAME
   // Trails Enabled/Length controls beams use, without touching the beam
   // trail pipeline's own FBOs at all.
-  let particleProg, particleBuf, particleCornerBuf, particleFadeProg;
+  let particleProg, particleBuf, particleCornerBuf, particleFadeProg, strandProg, strandBuf;
   let particleVertBuf = new Float32Array(16384);
   let particleVertCount = 0;
   let particleTrailFBO, particleTrailTex, particleTrailFBO2, particleTrailTex2, particleTrailPingPong = 0;
@@ -7554,6 +7577,44 @@ void main() {
   outColor = vec4(v_col * cov, cov);
 }`;
     particleProg = makeProgram(particleVs, particleFs);
+    // Strands: one instance per link, an antialiased capsule (rounded
+    // segment) from the older particle to the newer one, colour blended
+    // along it. Overlapping round ends make the joints smooth.
+    const strandVs = `#version 300 es
+precision highp float;
+in vec2 a_corner;
+in vec4 a_seg; in vec3 a_c0; in vec3 a_c1; in float a_alpha;
+uniform vec2 u_res;
+uniform float u_hw;                     // half line width, CSS px
+uniform float u_dpr;
+out vec2 v_q; out vec4 v_seg; out vec3 v_c0; out vec3 v_c1; out float v_alpha;
+void main() {
+  vec2 p0 = a_seg.xy, p1 = a_seg.zw;
+  vec2 e = p1 - p0; float L = length(e);
+  vec2 u = L > 1e-6 ? e / L : vec2(1.0, 0.0), n = vec2(-u.y, u.x);
+  float m = u_hw + 1.0 / u_dpr;
+  vec2 mid = 0.5 * (p0 + p1);
+  vec2 q = mid + u * a_corner.x * (0.5 * L + m) + n * a_corner.y * m;
+  v_q = q; v_seg = a_seg; v_c0 = a_c0; v_c1 = a_c1; v_alpha = a_alpha;
+  vec2 clip = (q / u_res) * 2.0 - 1.0; clip.y = -clip.y;
+  gl_Position = vec4(clip, 0.0, 1.0);
+}`;
+    const strandFs = `#version 300 es
+precision highp float;
+in vec2 v_q; in vec4 v_seg; in vec3 v_c0; in vec3 v_c1; in float v_alpha;
+uniform float u_hw; uniform float u_dpr; uniform float u_alphaScale;
+out vec4 outColor;
+void main() {
+  vec2 e = v_seg.zw - v_seg.xy;
+  float l2 = dot(e, e);
+  float t = l2 > 0.0 ? clamp(dot(v_q - v_seg.xy, e) / l2, 0.0, 1.0) : 0.0;
+  float d = length(v_q - (v_seg.xy + e * t)) - u_hw;
+  float cov = clamp(0.5 - d * u_dpr, 0.0, 1.0) * v_alpha * u_alphaScale;
+  if (cov <= 0.0) discard;
+  outColor = vec4(mix(v_c0, v_c1, t) * cov, cov);
+}`;
+    strandProg = makeProgram(strandVs, strandFs);
+    strandBuf = gl.createBuffer();
     particleBuf = gl.createBuffer();
     particleCornerBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, particleCornerBuf);
@@ -7914,6 +7975,7 @@ void main() {
   let liveParticles = [];
   let particleSpawnClock = 0;  // fractional-particle accumulator for continuous spawn
   let particleGroupNext = 0;   // round-robin colour for S.particles.groupCycle (runtime only)
+  let particleStrandTail = []; // per spawn point: the newest particle it made (strands link to it)
   let particleEmitNext = 0;    // round-robin index: which spawn point gets the next continuous spawn
   let particleLastMoved = 0;   // most recently dragged spawn point (geo anchor)
   let particleEmitters = [];   // px positions derived from S.particles.emittersNorm
@@ -9009,6 +9071,32 @@ void main() {
     for (let q = 0; q < n; q++) { const p = ps[nbOrder[q]]; p.vx += AX[q] * kd; p.vy += AY[q] * kd; }
   }
 
+  // Strands (roadmap item 7, "beams inside Particles that behave like
+  // particles, a vector that bends"). Each particle the continuous spawn
+  // makes is linked to the one its spawn point made before it, so every
+  // spawn point draws out one line that every force bends: gravity, the
+  // attractor, wind, walls. Stiffness 0 = the links are only drawn (a
+  // ribbon of smoke); above 0 each link is a damped spring whose rest
+  // length is the spacing the pair had after its first step, so the line
+  // holds together and swings like a rope. The link breaks when either end
+  // dies (lifetime, Max particles), so a strand shortens from its tail.
+  function applyStrandSprings(dt) {
+    const s = clamp(S.particles.strandStiff, 0, 1);
+    const k = 4000 * s * s, c = 2 * Math.sqrt(k) * 0.5;  // 1/s², 1/s; per link (reduced mass 1/2)
+    for (const p of liveParticles) {
+      const q = p.prev;
+      if (!q || q.dead || p.held || q.held) continue;
+      const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy);
+      if (p.rest < 0) { p.rest = Math.max(0.5, d); continue; }
+      if (d < 1e-9) continue;
+      const nx = dx / d, ny = dy / d;
+      const rv = (p.vx - q.vx) * nx + (p.vy - q.vy) * ny;
+      const f = (k * (d - p.rest) + c * rv) * dt * 0.5;
+      p.vx -= f * nx; p.vy -= f * ny;
+      q.vx += f * nx; q.vy += f * ny;
+    }
+  }
+
   // Default group forces: a ring of chases (each group drawn to the next,
   // shy of the one before) with mild self-attraction, so turning Life on
   // with untouched settings shows something alive straight away.
@@ -9050,7 +9138,8 @@ void main() {
       vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
       group: group ?? (P.groupCycle ? (particleGroupNext++ % Math.max(1, P.groups)) : P.activeGroup),
       // all fields up front, so every particle has the same object shape
-      ox: undefined, oy: undefined, age: 0, hd: null, held: false, hox: 0, hoy: 0
+      ox: undefined, oy: undefined, age: 0, hd: null, held: false, hox: 0, hoy: 0,
+      prev: null, rest: -1, dead: false, dx: 0, dy: 0, dc: null
     });
   }
 
@@ -9136,14 +9225,18 @@ void main() {
     }
   }
 
-  function clearLiveParticles() { liveParticles = []; particleStepAcc = 0; }
+  function clearLiveParticles() {
+    for (const p of liveParticles) p.dead = true;
+    liveParticles = []; particleStepAcc = 0; particleStrandTail = [];
+  }
 
   // Oldest first, one splice per call. spawnParticle() only pushes, so a
   // burst of 200 into a full pool costs one memmove here instead of 200
   // shift()s, each of which moved the whole array.
   function trimLiveParticles() {
     if (liveParticles.length > S.particles.maxCount) {
-      liveParticles.splice(0, liveParticles.length - S.particles.maxCount);
+      const gone = liveParticles.splice(0, liveParticles.length - S.particles.maxCount);
+      for (const p of gone) p.dead = true;  // strands linked to them let go
     }
   }
 
@@ -9206,6 +9299,10 @@ void main() {
           ? { spawnSpeed: P.spawnSpeed, spawnAngle: P.spawnAngle + turn, spawnCone: P.spawnCone }
           : undefined;
         spawnParticle(src.x, src.y, undefined, launch);
+        // Strands: link to the last particle this spawn point made
+        const np = liveParticles[liveParticles.length - 1], tail = particleStrandTail[i];
+        if (P.strands && tail && !tail.dead) np.prev = tail;
+        particleStrandTail[i] = np;
       }
       if (!n) particleSpawnClock = 0;
       trimLiveParticles();
@@ -9214,13 +9311,14 @@ void main() {
     // this adds no per-particle randomness (see spawnParticle()).
     const life = S.particles.lifetime > 0 ? S.particles.lifetime : 0;
     if (S.particles.lifeOn) applyLifeForces(dtSec);
+    if (S.particles.strands && S.particles.strandStiff > 0) applyStrandSprings(dtSec);
     let w = 0;
     for (let i = 0; i < liveParticles.length; i++) {
       const p = liveParticles[i];
       p.ox = p.x; p.oy = p.y;  // start of this step, for the draw's interpolation
       if (p.held && particleHold) holdParticle(p); else advanceParticle(p, dtSec);
       p.age = (p.age || 0) + dtSec;
-      if (life && p.age >= life - 1e-9) continue;  // (120 × 1/120 sums to just under 1)
+      if (life && p.age >= life - 1e-9) { p.dead = true; continue; }  // (120 × 1/120 sums to just under 1)
       liveParticles[w++] = p;
     }
     liveParticles.length = w;
@@ -10119,10 +10217,42 @@ void main() {
     const b = makeRenderTarget(w, h, fieldFloatOK); particleTrailFBO2 = b.fbo; particleTrailTex2 = b.tex;
   }
 
+  // Strand capsules, drawn under the particles (see strandProg)
+  let strandVertBuf = new Float32Array(1100), strandVertCount = 0, strandDrawHW = 1, strandAlphaScale = 1;
+  const STRAND_STRIDE = 11;  // seg(4) c0(3) c1(3) alpha(1)
+  function drawStrandVerts() {
+    const n = strandVertCount / STRAND_STRIDE;
+    if (n <= 0 || !strandProg) return;
+    gl.useProgram(strandProg);
+    const corner = aloc(strandProg, 'a_corner');
+    gl.bindBuffer(gl.ARRAY_BUFFER, particleCornerBuf);
+    gl.enableVertexAttribArray(corner); gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, strandBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, strandVertBuf.subarray(0, strandVertCount), gl.DYNAMIC_DRAW);
+    const st = STRAND_STRIDE * 4;
+    const locs = [['a_seg', 4, 0], ['a_c0', 3, 16], ['a_c1', 3, 28], ['a_alpha', 1, 40]].map(([nm, sz, off]) => {
+      const l = aloc(strandProg, nm);
+      gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, sz, gl.FLOAT, false, st, off); gl.vertexAttribDivisor(l, 1);
+      return l;
+    });
+    gl.uniform2f(uloc(strandProg, 'u_res'), glCanvas.width / S.dpr, glCanvas.height / S.dpr);
+    gl.uniform1f(uloc(strandProg, 'u_hw'), strandDrawHW);
+    gl.uniform1f(uloc(strandProg, 'u_dpr'), S.dpr);
+    gl.uniform1f(uloc(strandProg, 'u_alphaScale'), strandAlphaScale);
+    setBlendMode(S.blendMode);
+    if (S.blendMode === 'additive') gl.blendFunc(gl.ONE, gl.ONE);
+    else if (!['screen', 'lighten', 'difference'].includes(S.blendMode)) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    for (const l of locs) gl.vertexAttribDivisor(l, 0);  // see drawParticleVerts
+    gl.disableVertexAttribArray(corner);
+    setBlendMode(S.blendMode);
+  }
+
   function drawParticleVerts(fbo, w, h, clear) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.viewport(0, 0, w, h);
     if (clear) { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+    drawStrandVerts();
     const n = particleVertCount / 6;
     if (n <= 0) return;
     gl.useProgram(particleProg);
@@ -10256,10 +10386,33 @@ void main() {
         c = hues[Math.round((a / (2 * Math.PI) + 0.5) * 359) % 360];
       } else c = lut[p.group % lut.length];
       const ox = p.ox === undefined ? p.x : p.ox, oy = p.oy === undefined ? p.y : p.oy;
-      particleVertBuf[particleVertCount++] = ox + (p.x - ox) * ia;
-      particleVertBuf[particleVertCount++] = oy + (p.y - oy) * ia;
+      p.dx = ox + (p.x - ox) * ia; p.dy = oy + (p.y - oy) * ia; p.dc = c;  // for the strand pass below
+      particleVertBuf[particleVertCount++] = p.dx;
+      particleVertBuf[particleVertCount++] = p.dy;
       particleVertBuf[particleVertCount++] = c[0]; particleVertBuf[particleVertCount++] = c[1]; particleVertBuf[particleVertCount++] = c[2];
       particleVertBuf[particleVertCount++] = particleLifeAlpha(p);
+    }
+    // Strands: one capsule per live link, between the two particles' drawn
+    // (interpolated) positions, coloured from the older to the newer one.
+    strandVertCount = 0;
+    if (P.strands) {
+      const hw = Math.max(0.05, P.strandWidth * 0.5);
+      // same sub-pixel rule as the particles: keep a 1-device-px line and
+      // scale its alpha by the width it really has
+      const minHW = 0.5 / S.dpr;
+      strandDrawHW = Math.max(hw, minHW); strandAlphaScale = hw < minHW ? hw / minHW : 1;
+      const need = liveParticles.length * STRAND_STRIDE;
+      if (strandVertBuf.length < need) strandVertBuf = new Float32Array(Math.max(need, strandVertBuf.length * 2));
+      for (const p of liveParticles) {
+        const q = p.prev;
+        if (!q || q.dead || !q.dc) continue;
+        const b = strandVertBuf; let k = strandVertCount;
+        b[k++] = q.dx; b[k++] = q.dy; b[k++] = p.dx; b[k++] = p.dy;
+        b[k++] = q.dc[0]; b[k++] = q.dc[1]; b[k++] = q.dc[2];
+        b[k++] = p.dc[0]; b[k++] = p.dc[1]; b[k++] = p.dc[2];
+        b[k++] = Math.min(particleLifeAlpha(p), particleLifeAlpha(q));
+        strandVertCount = k;
+      }
     }
 
     ensureBloomTargets();
@@ -12548,6 +12701,8 @@ void main() {
     ['particlesLifeStrength', 'lifeStrength', 0, 1500],
     ['particlesLifeRadius', 'lifeRadius', 10, 300],
     ['particlesColorSpeed', 'colorSpeed', 20, 2000],
+    ['particlesStrandStiff', 'strandStiff', 0, 1],
+    ['particlesStrandWidth', 'strandWidth', 0.2, 24],
   ].map(([id, key, min, max, int]) => ({ key, min, max, int, el: _el(id), num: _el(id + 'Num') }));
   for (const pr of PARTICLE_PAIRS) {
     const set = (from, to) => {
@@ -12683,7 +12838,8 @@ void main() {
     for (const el of [_el('lblParticlesColorSpeed'), _el('particlesColorSpeedRow')]) el.classList.toggle('ctrl-disabled', S.particles.colorMode !== 'speed');
     particlesGroupCycleEl.textContent = S.particles.groupCycle ? 'On' : 'Off';
     particlesGroupCycleEl.style.borderColor = S.particles.groupCycle ? 'var(--accent)' : '';
-    for (const [btn, row, on] of [[particlesCollideToggleEl, particlesCollideRowEl, S.particles.collide],
+    for (const [btn, row, on] of [[_el('particlesStrandsToggle'), _el('particlesStrandsRow'), S.particles.strands],
+                                  [particlesCollideToggleEl, particlesCollideRowEl, S.particles.collide],
                                   [particlesLifeToggleEl, particlesLifeRowEl, S.particles.lifeOn]]) {
       btn.textContent = on ? 'On' : 'Off';
       btn.style.borderColor = on ? 'var(--accent)' : '';
@@ -12742,6 +12898,7 @@ void main() {
     syncParticlesUI();
   });
   _on(particlesGroupCycleEl, 'click', () => { S.particles.groupCycle = !S.particles.groupCycle; syncParticlesUI(); });
+  _on(_el('particlesStrandsToggle'), 'click', () => { S.particles.strands = !S.particles.strands; syncParticlesUI(); });
   _on(particlesCollideToggleEl, 'click', () => { S.particles.collide = !S.particles.collide; syncParticlesUI(); });
   _on(particlesLifeToggleEl, 'click', () => { S.particles.lifeOn = !S.particles.lifeOn; syncParticlesUI(); });
   _on(_el('particlesLifeRandomBtn'), 'click', () => {
@@ -13352,6 +13509,8 @@ void main() {
     ptWindEvolve: { label: 'Particle wind change', get: () => S.particles.windEvolve, set: v => S.particles.windEvolve = v, min: 0, max: () => 2, range: () => 1 },
     ptCollideBounce: { label: 'Particle collision bounce', get: () => S.particles.collideBounce, set: v => S.particles.collideBounce = v, min: 0, max: () => 1, range: () => 0.5 },
     ptLifeStrength: { label: 'Particle group force', get: () => S.particles.lifeStrength, set: v => S.particles.lifeStrength = v, min: 0, max: () => 1500, range: () => 600 },
+    ptStrandStiff: { label: 'Particle strand stiffness', get: () => S.particles.strandStiff, set: v => S.particles.strandStiff = v, min: 0, max: () => 1, range: () => 0.5 },
+    ptStrandWidth: { label: 'Particle strand width', get: () => S.particles.strandWidth, set: v => S.particles.strandWidth = v, min: 0.2, max: () => 24, range: () => 6 },
     ptColorSpeed: { label: 'Particle colour top speed', get: () => S.particles.colorSpeed, set: v => S.particles.colorSpeed = v, min: 20, max: () => 2000, range: () => 600 },
     ptLifeRadius: { label: 'Particle group reach', get: () => S.particles.lifeRadius, set: v => S.particles.lifeRadius = v, min: 10, max: () => 300, range: () => 120 }
   };
@@ -15475,6 +15634,10 @@ void main() {
       particlesColorDirection: "Direction",
       particlesColorSpeedMax: "Top speed",
       hintParticlesColorBy: "Colour by Speed runs slow particles through the scheme's colours to fast ones, reaching the last colour at Top speed. Direction colours each particle by the way it is heading, round the colour wheel.",
+      particlesStrands: "Strands",
+      particlesStrandStiff: "Stiffness",
+      particlesStrandWidth: "Line width",
+      hintParticlesStrands: "Strands join each particle from the continuous spawn to the one before it, so every spawn point draws out a line that gravity, the attractor, wind and the walls bend. Stiffness 0 just draws the line; higher holds it together like a rope. A line shortens from its end as particles die, so use Lifetime or Max particles to set its length.",
       particlesCollide: "Collide",
       particlesCollideBounce: "Collision bounce",
       particlesLife: "Group forces",
@@ -15852,6 +16015,10 @@ void main() {
       particlesColorDirection: "Dirección",
       particlesColorSpeedMax: "Velocidad máxima",
       hintParticlesColorBy: "Color según Velocidad recorre los colores del esquema de las partículas lentas a las rápidas, y llega al último color en la Velocidad máxima. Dirección colorea cada partícula según hacia dónde va, recorriendo la rueda de color.",
+      particlesStrands: "Hebras",
+      particlesStrandStiff: "Rigidez",
+      particlesStrandWidth: "Grosor de línea",
+      hintParticlesStrands: "Las hebras unen cada partícula de la generación continua con la anterior, así que cada punto de origen va trazando una línea que la gravedad, el atractor, el viento y las paredes doblan. Con rigidez 0 solo se dibuja la línea; más alta la mantiene unida como una cuerda. La línea se acorta por el extremo a medida que mueren partículas: usa Vida o Máx. partículas para fijar su longitud.",
       particlesCollide: "Colisiones",
       particlesCollideBounce: "Rebote entre partículas",
       particlesLife: "Fuerzas de grupo",
@@ -16229,6 +16396,10 @@ void main() {
       particlesColorDirection: "Direção",
       particlesColorSpeedMax: "Velocidade máxima",
       hintParticlesColorBy: "Cor por Velocidade percorre as cores do esquema das partículas lentas às rápidas, chegando à última cor na Velocidade máxima. Direção colore cada partícula segundo o rumo que leva, ao longo da roda de cores.",
+      particlesStrands: "Fios",
+      particlesStrandStiff: "Rigidez",
+      particlesStrandWidth: "Espessura da linha",
+      hintParticlesStrands: "Os fios ligam cada partícula da geração contínua à anterior, por isso cada ponto de origem vai traçando uma linha que a gravidade, o atrator, o vento e as paredes dobram. Com rigidez 0 a linha é só desenhada; mais alta mantém-na unida como uma corda. A linha encurta pela ponta à medida que as partículas morrem: use Vida ou Máx. de partículas para definir o seu comprimento.",
       particlesCollide: "Colisões",
       particlesCollideBounce: "Ressalto entre partículas",
       particlesLife: "Forças de grupo",
@@ -16606,6 +16777,10 @@ void main() {
       particlesColorDirection: "Direction",
       particlesColorSpeedMax: "Vitesse max",
       hintParticlesColorBy: "Couleur selon Vitesse fait passer les particules lentes aux rapides par les couleurs du schéma, jusqu'à la dernière à la Vitesse max. Direction colore chaque particule selon la direction qu'elle suit, sur le cercle chromatique.",
+      particlesStrands: "Filaments",
+      particlesStrandStiff: "Raideur",
+      particlesStrandWidth: "Épaisseur du trait",
+      hintParticlesStrands: "Les filaments relient chaque particule de la génération continue à la précédente : chaque point d'émission tire ainsi une ligne que la gravité, l'attracteur, le vent et les murs courbent. Une raideur de 0 ne fait que dessiner la ligne ; plus haute, elle la tient comme une corde. La ligne raccourcit par son bout à mesure que les particules meurent : réglez sa longueur avec Durée de vie ou Particules max.",
       particlesCollide: "Collisions",
       particlesCollideBounce: "Rebond entre particules",
       particlesLife: "Forces de groupe",
@@ -17359,6 +17534,8 @@ void main() {
     particlesLifeStrength: () => FACTORY.particles.lifeStrength,
     particlesLifeRadius: () => FACTORY.particles.lifeRadius,
     particlesColorSpeed: () => FACTORY.particles.colorSpeed,
+    particlesStrandStiff: () => FACTORY.particles.strandStiff,
+    particlesStrandWidth: () => FACTORY.particles.strandWidth,
     particlesGravityAngle: () => FACTORY.particles.gravityAngle,
     particlesAttract: () => FACTORY.particles.attractStrength,
     particlesSpawnRate: () => FACTORY.particles.spawnRate,
